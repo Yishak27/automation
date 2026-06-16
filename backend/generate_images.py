@@ -45,13 +45,32 @@ STYLE_PREFIX = (
     "Kurzgesagt inspired minimalist scene, "
     "nearly empty composition with 1 or 2 focused objects, "
     "16:9 widescreen frame, "
+    "flat color only, "
+    "white background,"
+    "Use a very simple stickman / childish drawing style, "
+    "Thick, uneven black outlines, "
+    "Wobbly hand-drawn lines, "
+    "Stick figure humans with round heads and line bodies, "
+    "Simple dot eyes or circle eyes, "
+    "Very basic facial expressions, "
+    "Flat colors only, "
+    "No realistic shading, "
 )
 
 STYLE_SUFFIX = (
     ", no text, no letters, no words, no watermark, "
     "no photorealism, no 3D render, no gradients, "
     "no complex backgrounds, no shading, "
-    "flat 2D illustration only"
+    "flat 2D illustration only, "
+    "No cinematic lighting, "
+    "No realistic cartoon style, "
+    "No Disney style, "
+    "No anime style, "
+    "No polished illustration style, "
+    "No professional vector art, "
+    "No highly detailed backgrounds, "
+    "No realistic humans, "
+
 )
 
 # ── Prompt builder ────────────────────────────────────────────
