@@ -2,62 +2,63 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
-const OpenAI = require('openai');
+const { spawn } = require('child_process');
 
-// Lazily create the OpenAI client so the server still starts without a key.
-// An error is returned at request time if the key is missing.
-function getOpenAI() {
-  if (!process.env.OPENAI_API_KEY) {
-    const err = new Error(
-      'OPENAI_API_KEY is not set. Add it to backend/.env (see .env.example).'
-    );
-    err.status = 500;
-    throw err;
-  }
-  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-}
+// Whisper model to use. Change to 'small' or 'medium' for better accuracy.
+// First run will download the model (~145MB for base). Cached after that.
+const WHISPER_MODEL = process.env.WHISPER_MODEL || 'base';
 
-// Filler words to strip from transcription
-const FILLER_WORDS = /\b(uh+|um+|hmm+|uhh+|umm+|er+|ah+|eh+)\b/gi;
+// Path to the Python transcription script
+const PYTHON_SCRIPT = path.join(__dirname, '..', 'transcribe_local.py');
 
 /**
- * Clean text — remove filler words, normalize spacing
+ * Runs the local Python/Whisper transcription script.
+ * Returns parsed JSON result or throws on error.
  */
-function cleanText(text) {
-  return text
-    .replace(FILLER_WORDS, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
+function runWhisperLocal(audioPath) {
+  return new Promise((resolve, reject) => {
+    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
+    const proc = spawn(pythonCmd, [PYTHON_SCRIPT, audioPath, WHISPER_MODEL]);
 
-/**
- * Format seconds as [m:ss]
- */
-function formatTimestamp(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `[${m}:${s.toString().padStart(2, '0')}]`;
-}
+    let stdout = '';
+    let stderr = '';
 
-/**
- * Format duration as "Xm Ys"
- */
-function formatDuration(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  if (m === 0) return `${s}s`;
-  if (s === 0) return `${m}m`;
-  return `${m}m ${s}s`;
-}
+    proc.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    proc.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
 
-/**
- * Count words in text
- */
-function countWords(text) {
-  return text
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0).length;
+    proc.on('close', (code) => {
+      // Log Python progress/info output (model loading, progress bars, etc.)
+      if (stderr) {
+        console.log('[Whisper]', stderr.trim().split('\n').pop()); // last line only
+      }
+
+      if (code !== 0 && !stdout.trim()) {
+        return reject(new Error(`Whisper process failed (exit ${code}): ${stderr.slice(0, 300)}`));
+      }
+
+      // Python prints JSON as the last (or only) line on stdout
+      const lines = stdout.trim().split('\n').filter(Boolean);
+      const jsonLine = lines[lines.length - 1];
+
+      try {
+        const result = JSON.parse(jsonLine);
+        if (result.error) {
+          return reject(new Error(result.error));
+        }
+        resolve(result);
+      } catch {
+        reject(new Error(`Could not parse transcription output: ${jsonLine?.slice(0, 200)}`));
+      }
+    });
+
+    proc.on('error', (err) => {
+      if (err.code === 'ENOENT') {
+        reject(new Error('Python not found. Make sure Python 3 is installed and on your PATH.'));
+      } else {
+        reject(err);
+      }
+    });
+  });
 }
 
 /**
@@ -71,8 +72,6 @@ router.post('/', async (req, res, next) => {
   if (!filename) {
     return res.status(400).json({ error: 'filename is required' });
   }
-  console.log('reach here,,');
-  
 
   // Security: prevent path traversal
   const safeName = path.basename(filename);
@@ -83,76 +82,23 @@ router.post('/', async (req, res, next) => {
   }
 
   try {
-    console.log(`[Transcribe] Starting transcription for: ${safeName}`);
+    console.log(`[Transcribe] Starting local Whisper (model: ${WHISPER_MODEL}) for: ${safeName}`);
 
-    const openai = getOpenAI(); // throws with friendly message if key missing
-
-    // Call Whisper via OpenAI API
-    const transcription = await openai.audio.transcriptions.create({
-      file: fs.createReadStream(filePath),
-      model: 'whisper-1',
-      response_format: 'verbose_json', // includes segments with timestamps
-      timestamp_granularities: ['segment'],
-    });
-
-    // Process segments
-    const rawSegments = transcription.segments || [];
-    const processedSegments = rawSegments
-      .map((seg) => {
-        const text = cleanText(seg.text);
-        if (!text) return null; // skip empty after cleaning
-        return {
-          start: Math.floor(seg.start),
-          end: Math.floor(seg.end),
-          timestamp: formatTimestamp(seg.start),
-          text,
-        };
-      })
-      .filter(Boolean);
-
-    // Compute metadata
-    const totalDuration = Math.floor(transcription.duration || 0);
-    const fullText = processedSegments.map((s) => s.text).join(' ');
-    const totalWords = countWords(fullText);
-
-    const response = {
-      duration: totalDuration,
-      durationFormatted: formatDuration(totalDuration),
-      words: totalWords,
-      segments: processedSegments,
-      segmentCount: processedSegments.length,
-      creditsUsed: totalDuration, // 1 credit = 1 second of audio
-      language: transcription.language || 'auto',
-    };
+    const result = await runWhisperLocal(filePath);
 
     console.log(
-      `[Transcribe] Done. Duration: ${response.durationFormatted}, Words: ${totalWords}, Segments: ${processedSegments.length}`
+      `[Transcribe] Done. Duration: ${result.durationFormatted}, ` +
+      `Words: ${result.words}, Segments: ${result.segmentCount}, Language: ${result.language}`
     );
 
-    // Clean up uploaded file after transcription
-    try {
-      fs.unlinkSync(filePath);
-    } catch (cleanErr) {
-      console.warn('[Transcribe] Could not delete temp file:', cleanErr.message);
-    }
+    // Clean up temp file
+    try { fs.unlinkSync(filePath); } catch (_) {}
 
-    res.json(response);
+    res.json(result);
+
   } catch (err) {
-    console.log('error,', err);
-    
-    // Clean up on error too
-    try {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } catch (_) {}
-
-    // Friendly OpenAI error messages
-    if (err?.status === 401) {
-      return next({ status: 401, message: 'Invalid OpenAI API key. Check your .env file.' });
-    }
-    if (err?.status === 429) {
-      return next({ status: 429, message: 'OpenAI rate limit exceeded. Please wait and retry.' });
-    }
-
+    // Clean up on error
+    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (_) {}
     next(err);
   }
 });

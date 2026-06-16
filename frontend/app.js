@@ -298,7 +298,7 @@ transcribeBtn.addEventListener('click', async () => {
     progressLabel.textContent = 'Upload complete ✓';
 
     // Step 2: Transcribe
-    setLoading(true, 'Transcribing with Whisper AI…');
+    setLoading(true, 'Transcribing locally… this may take a moment');
 
     const result = await transcribe(uploadedFilename);
 
