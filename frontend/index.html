@@ -18,14 +18,14 @@
         <span class="logo-icon">🎙</span>
         <span class="logo-text">FroziScribe</span>
       </div>
-      <span class="header-tagline">Audio → Transcript in seconds</span>
+      <span class="header-tagline">Audio → Transcript → Images</span>
     </div>
   </header>
 
   <!-- Main Layout -->
   <main class="app-layout">
 
-    <!-- LEFT PANEL: Upload -->
+    <!-- LEFT PANEL: Upload + Controls -->
     <section class="panel panel-left" id="uploadPanel">
 
       <div class="panel-title">Upload Audio</div>
@@ -67,67 +67,117 @@
         <span class="btn-spinner" id="btnSpinner" hidden></span>
       </button>
 
+      <!-- Generate Images Button (shown after transcription) -->
+      <button class="btn-primary btn-generate" id="generateBtn" hidden>
+        <span id="generateBtnText">🖼 Generate Images</span>
+        <span class="btn-spinner" id="generateSpinner" hidden></span>
+      </button>
+
       <!-- Status message -->
       <div class="status-msg" id="statusMsg" hidden></div>
 
+      <!-- Image Generation Progress Panel -->
+      <div class="gen-progress-panel" id="genProgressPanel" hidden>
+        <div class="gen-progress-header">
+          <span class="gen-progress-title">Generating Images…</span>
+          <span class="gen-progress-count" id="genCount">0 / 0</span>
+        </div>
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="genProgressBar" style="width:0%"></div>
+        </div>
+        <div class="gen-stats">
+          <span class="gen-stat">✅ <strong id="genDone">0</strong> done</span>
+          <span class="gen-stat">❌ <strong id="genFailed">0</strong> failed</span>
+          <span class="gen-stat">⏳ <strong id="genRemaining">0</strong> remaining</span>
+        </div>
+        <div class="gen-current-file" id="genCurrentFile"></div>
+      </div>
+
     </section>
 
-    <!-- RIGHT PANEL: Transcript -->
+    <!-- RIGHT PANEL: Transcript + Images -->
     <section class="panel panel-right" id="transcriptPanel">
 
-      <div class="panel-header">
-        <div class="panel-title">Transcript</div>
-        <div class="transcript-actions" id="transcriptActions" hidden>
-          <button class="btn-secondary" id="copyBtn" title="Copy all text">
-            <span>📋</span> Copy all
-          </button>
-          <button class="btn-secondary" id="downloadBtn" title="Download .txt">
-            <span>⬇</span> Download .txt
-          </button>
-        </div>
+      <!-- Tab bar (shown once images are available) -->
+      <div class="tab-bar" id="tabBar" hidden>
+        <button class="tab active" id="tabTranscript" data-tab="transcript">Transcript</button>
+        <button class="tab" id="tabImages" data-tab="images">
+          Images <span class="tab-badge" id="imageBadge">0</span>
+        </button>
       </div>
 
-      <!-- Metadata bar -->
-      <div class="meta-bar" id="metaBar" hidden>
-        <div class="meta-item">
-          <span class="meta-label">Duration</span>
-          <span class="meta-value" id="metaDuration">—</span>
+      <!-- ── TRANSCRIPT TAB ── -->
+      <div id="viewTranscript">
+
+        <div class="panel-header">
+          <div class="panel-title" id="transcriptPanelTitle">Transcript</div>
+          <div class="transcript-actions" id="transcriptActions" hidden>
+            <button class="btn-secondary" id="copyBtn" title="Copy all text">
+              <span>📋</span> Copy all
+            </button>
+            <button class="btn-secondary" id="downloadBtn" title="Download .txt">
+              <span>⬇</span> Download .txt
+            </button>
+          </div>
         </div>
-        <div class="meta-item">
-          <span class="meta-label">Words</span>
-          <span class="meta-value" id="metaWords">—</span>
+
+        <!-- Metadata bar -->
+        <div class="meta-bar" id="metaBar" hidden>
+          <div class="meta-item">
+            <span class="meta-label">Duration</span>
+            <span class="meta-value" id="metaDuration">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Words</span>
+            <span class="meta-value" id="metaWords">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Segments</span>
+            <span class="meta-value" id="metaSegments">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Credits used</span>
+            <span class="meta-value" id="metaCredits">—</span>
+          </div>
         </div>
-        <div class="meta-item">
-          <span class="meta-label">Segments</span>
-          <span class="meta-value" id="metaSegments">—</span>
+
+        <!-- Empty state -->
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">📝</div>
+          <p>Your transcript will appear here once you upload and transcribe an audio file.</p>
         </div>
-        <div class="meta-item">
-          <span class="meta-label">Credits used</span>
-          <span class="meta-value" id="metaCredits">—</span>
+
+        <!-- Loading state -->
+        <div class="loading-state" id="loadingState" hidden>
+          <div class="wave-bars">
+            <div class="bar"></div>
+            <div class="bar"></div>
+            <div class="bar"></div>
+            <div class="bar"></div>
+            <div class="bar"></div>
+          </div>
+          <p id="loadingMsg">Transcribing your audio…</p>
+          <span class="loading-hint">This may take a moment depending on file length</span>
         </div>
+
+        <!-- Transcript Output -->
+        <div class="transcript-output" id="transcriptOutput" hidden></div>
+
       </div>
 
-      <!-- Empty state -->
-      <div class="empty-state" id="emptyState">
-        <div class="empty-icon">📝</div>
-        <p>Your transcript will appear here once you upload and transcribe an audio file.</p>
-      </div>
-
-      <!-- Loading state -->
-      <div class="loading-state" id="loadingState" hidden>
-        <div class="wave-bars">
-          <div class="bar"></div>
-          <div class="bar"></div>
-          <div class="bar"></div>
-          <div class="bar"></div>
-          <div class="bar"></div>
+      <!-- ── IMAGES TAB ── -->
+      <div id="viewImages" hidden>
+        <div class="panel-header">
+          <div class="panel-title">Generated Images</div>
+          <span class="images-note">Saved to <code>/output/images/</code></span>
         </div>
-        <p id="loadingMsg">Transcribing your audio…</p>
-        <span class="loading-hint">This may take a moment depending on file length</span>
+        <div class="image-grid" id="imageGrid">
+          <div class="empty-state">
+            <div class="empty-icon">🖼</div>
+            <p>Images will appear here as they are generated.</p>
+          </div>
+        </div>
       </div>
-
-      <!-- Transcript Output -->
-      <div class="transcript-output" id="transcriptOutput" hidden></div>
 
     </section>
 
