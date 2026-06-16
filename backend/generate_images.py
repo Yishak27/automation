@@ -22,39 +22,65 @@ import urllib.request
 import urllib.parse
 
 # ── Config ────────────────────────────────────────────────────
-IMAGE_WIDTH   = 1280
-IMAGE_HEIGHT  = 720
-POLLINATIONS  = "https://image.pollinations.ai/prompt/{prompt}?width={w}&height={h}&nologo=true&model=flux&enhance=false"
+IMAGE_WIDTH   = 1920
+IMAGE_HEIGHT  = 1080
+POLLINATIONS  = "https://image.pollinations.ai/prompt/{prompt}?width={w}&height={h}&nologo=true&model=flux&enhance=false&seed={seed}"
 RETRY_LIMIT   = 3
-RETRY_DELAY   = 4   # seconds between retries
-REQUEST_DELAY = 1.5 # seconds between successful requests (rate limit)
+RETRY_DELAY   = 5   # seconds between retries
+REQUEST_DELAY = 2.0 # seconds between successful requests (rate limit)
+
+# ── Style anchor ──────────────────────────────────────────────
+# Matches the Kurzgesagt / CGP Grey / Exurb1a stick-figure explainer style:
+# white background, bold black outline stick figures with round circle heads,
+# minimal flat muted colors only on key objects, hand-drawn sketchy line quality.
+
+STYLE_PREFIX = (
+    "hand-drawn stick figure illustration, "
+    "simple round circle head stick figure character, "
+    "bold clean black ink outlines, "
+    "pure white background, "
+    "minimal flat color accents only on key objects (muted blue, grey, warm yellow), "
+    "sketchy hand-drawn line art quality, "
+    "CGP Grey YouTube explainer animation style, "
+    "Kurzgesagt inspired minimalist scene, "
+    "nearly empty composition with 1 or 2 focused objects, "
+    "16:9 widescreen frame, "
+)
+
+STYLE_SUFFIX = (
+    ", no text, no letters, no words, no watermark, "
+    "no photorealism, no 3D render, no gradients, "
+    "no complex backgrounds, no shading, "
+    "flat 2D illustration only"
+)
 
 # ── Prompt builder ────────────────────────────────────────────
 
 def build_prompt(segments, index):
     """
-    Build an image generation prompt using current + context segments.
-    Uses previous and next segment for continuity.
+    Build an image generation prompt using current + surrounding context.
+    Wraps the scene description in the fixed style anchor.
     """
-    current = segments[index]["text"]
-    prev_text = segments[index - 1]["text"] if index > 0 else ""
-    next_text = segments[index + 1]["text"] if index < len(segments) - 1 else ""
+    current   = segments[index]["text"].strip()
+    prev_text = segments[index - 1]["text"].strip() if index > 0 else ""
+    next_text = segments[index + 1]["text"].strip() if index < len(segments) - 1 else ""
 
-    context_parts = []
+    # Build a short scene description from context window
+    # Use prev + current + next but weight current most heavily
+    scene_parts = []
     if prev_text:
-        context_parts.append(prev_text)
-    context_parts.append(current)
+        scene_parts.append(prev_text)
+    scene_parts.append(current)
     if next_text:
-        context_parts.append(next_text)
+        scene_parts.append(next_text)
 
-    context = " ".join(context_parts)
+    scene = " ".join(scene_parts)
 
-    prompt = (
-        f"Simple educational illustration, {context}, "
-        "white background, thick black outlines, minimal flat colors, "
-        "YouTube explainer style, infographic illustration, "
-        "clean doodle art, no text, no words, no letters"
-    )
+    # Keep the scene description concise — FLUX responds better to short focused prompts
+    if len(scene) > 200:
+        scene = current  # fall back to just current segment if context is too long
+
+    prompt = STYLE_PREFIX + scene + STYLE_SUFFIX
     return prompt
 
 # ── Timestamp → filename ──────────────────────────────────────
@@ -70,19 +96,20 @@ def ts_to_filename(timestamp):
 
 # ── Image download ────────────────────────────────────────────
 
-def download_image(prompt, filepath):
+def download_image(prompt, filepath, seed=42):
     """Download image from Pollinations. Returns True on success."""
     encoded = urllib.parse.quote(prompt, safe="")
     url = POLLINATIONS.format(
         prompt=encoded,
         w=IMAGE_WIDTH,
-        h=IMAGE_HEIGHT
+        h=IMAGE_HEIGHT,
+        seed=seed,
     )
 
     for attempt in range(1, RETRY_LIMIT + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "FroziScribe/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=90) as resp:
                 if resp.status == 200:
                     data = resp.read()
                     os.makedirs(os.path.dirname(filepath), exist_ok=True)
@@ -101,19 +128,22 @@ def download_image(prompt, filepath):
 # ── Placeholder image ─────────────────────────────────────────
 
 def write_placeholder(filepath, label):
-    """Write a minimal gray placeholder PNG when generation fails."""
+    """Write a minimal placeholder PNG when generation fails."""
     try:
-        from PIL import Image, ImageDraw, ImageFont
-        img = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color=(230, 230, 235))
+        from PIL import Image, ImageDraw
+        img  = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color=(245, 245, 248))
         draw = ImageDraw.Draw(img)
-        draw.rectangle([0, 0, IMAGE_WIDTH - 1, IMAGE_HEIGHT - 1], outline=(180, 180, 190), width=3)
-        draw.text((IMAGE_WIDTH // 2, IMAGE_HEIGHT // 2), f"[{label}]\nImage unavailable",
-                  fill=(120, 120, 130), anchor="mm")
+        draw.rectangle([0, 0, IMAGE_WIDTH - 1, IMAGE_HEIGHT - 1], outline=(200, 200, 210), width=4)
+        draw.text(
+            (IMAGE_WIDTH // 2, IMAGE_HEIGHT // 2),
+            f"{label}\nImage unavailable",
+            fill=(160, 160, 170),
+            anchor="mm",
+        )
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         img.save(filepath)
         return True
     except Exception:
-        # If Pillow fails too, write an empty file as marker
         try:
             os.makedirs(os.path.dirname(filepath), exist_ok=True)
             open(filepath, "wb").close()
@@ -162,7 +192,7 @@ def main():
             continue
 
         prompt = build_prompt(segments, i)
-        success = download_image(prompt, filepath)
+        success = download_image(prompt, filepath, seed=1000 + i)
 
         if success:
             done += 1
