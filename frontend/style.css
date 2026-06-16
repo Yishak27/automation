@@ -420,10 +420,14 @@ body {
   line-height: 1.6;
 }
 
+/* hidden attribute must win over display:flex — applies to loading-state and empty-state */
+[hidden] { display: none !important; }
+
 /* ===================== Loading State ===================== */
 .loading-state {
   flex: 1;
   display: flex;
+
   flex-direction: column;
   align-items: center;
   justify-content: center;

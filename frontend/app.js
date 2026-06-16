@@ -320,23 +320,28 @@ transcribeBtn.addEventListener('click', async () => {
   }
 });
 
+// ── Shared: build plain transcript text ───────────────────────
+
+function buildTranscriptText() {
+  return transcriptData.segments
+    .map((s) => `${s.timestamp || `[${formatTimestampFromSeconds(s.start)}]`} ${s.text}`)
+    .join('\n');
+}
+
 // ── Copy All ──────────────────────────────────────────────────
 
 copyBtn.addEventListener('click', async () => {
   if (!transcriptData?.segments?.length) return;
 
-  const lines = transcriptData.segments.map(
-    (s) => `${s.timestamp || `[${formatTimestampFromSeconds(s.start)}]`} ${s.text}`
-  );
-  const fullText = lines.join('\n');
+  const text = buildTranscriptText();
 
   try {
-    await navigator.clipboard.writeText(fullText);
+    await navigator.clipboard.writeText(text);
     showToast('Transcript copied to clipboard ✓');
   } catch {
-    // Fallback
+    // Fallback for browsers that block clipboard API
     const ta = document.createElement('textarea');
-    ta.value = fullText;
+    ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
@@ -352,22 +357,7 @@ copyBtn.addEventListener('click', async () => {
 downloadBtn.addEventListener('click', () => {
   if (!transcriptData?.segments?.length) return;
 
-  const meta = [
-    `FroziScribe Transcript`,
-    `──────────────────────`,
-    `Duration : ${transcriptData.durationFormatted || formatDuration(transcriptData.duration)}`,
-    `Words    : ${(transcriptData.words || 0).toLocaleString()}`,
-    `Segments : ${transcriptData.segmentCount || transcriptData.segments.length}`,
-    `Credits  : ${transcriptData.creditsUsed || transcriptData.duration}s`,
-    `──────────────────────`,
-    '',
-  ].join('\n');
-
-  const lines = transcriptData.segments.map(
-    (s) => `${s.timestamp || `[${formatTimestampFromSeconds(s.start)}]`} ${s.text}`
-  );
-
-  const content = meta + lines.join('\n');
+  const content = buildTranscriptText();
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
