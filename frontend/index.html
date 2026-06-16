@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FroziScribe — Audio Transcription</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-icon">🎙</span>
+        <span class="logo-text">FroziScribe</span>
+      </div>
+      <span class="header-tagline">Audio → Transcript in seconds</span>
+    </div>
+  </header>
+
+  <!-- Main Layout -->
+  <main class="app-layout">
+
+    <!-- LEFT PANEL: Upload -->
+    <section class="panel panel-left" id="uploadPanel">
+
+      <div class="panel-title">Upload Audio</div>
+
+      <!-- Drop Zone -->
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload audio file">
+        <div class="dropzone-icon">🎵</div>
+        <div class="dropzone-text">
+          <span class="dz-primary">Drag & drop your audio file</span>
+          <span class="dz-secondary">or click to browse</span>
+        </div>
+        <div class="dropzone-formats">MP3 · WAV · M4A · OGG · FLAC</div>
+        <input type="file" id="fileInput" accept=".mp3,.wav,.m4a,.ogg,.flac,.webm" hidden />
+      </div>
+
+      <!-- File Info (shown after selection) -->
+      <div class="file-info" id="fileInfo" hidden>
+        <div class="file-info-row">
+          <span class="file-info-icon">🎧</span>
+          <div class="file-info-details">
+            <span class="file-name" id="fileName">—</span>
+            <span class="file-meta" id="fileMeta">—</span>
+          </div>
+          <button class="btn-icon" id="removeFile" title="Remove file" aria-label="Remove file">✕</button>
+        </div>
+
+        <!-- Upload Progress -->
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-bar-track">
+            <div class="progress-bar-fill" id="progressBar"></div>
+          </div>
+          <span class="progress-label" id="progressLabel">Uploading…</span>
+        </div>
+      </div>
+
+      <!-- Transcribe Button -->
+      <button class="btn-primary" id="transcribeBtn" disabled>
+        <span id="transcribeBtnText">Transcribe</span>
+        <span class="btn-spinner" id="btnSpinner" hidden></span>
+      </button>
+
+      <!-- Status message -->
+      <div class="status-msg" id="statusMsg" hidden></div>
+
+    </section>
+
+    <!-- RIGHT PANEL: Transcript -->
+    <section class="panel panel-right" id="transcriptPanel">
+
+      <div class="panel-header">
+        <div class="panel-title">Transcript</div>
+        <div class="transcript-actions" id="transcriptActions" hidden>
+          <button class="btn-secondary" id="copyBtn" title="Copy all text">
+            <span>📋</span> Copy all
+          </button>
+          <button class="btn-secondary" id="downloadBtn" title="Download .txt">
+            <span>⬇</span> Download .txt
+          </button>
+        </div>
+      </div>
+
+      <!-- Metadata bar -->
+      <div class="meta-bar" id="metaBar" hidden>
+        <div class="meta-item">
+          <span class="meta-label">Duration</span>
+          <span class="meta-value" id="metaDuration">—</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Words</span>
+          <span class="meta-value" id="metaWords">—</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Segments</span>
+          <span class="meta-value" id="metaSegments">—</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Credits used</span>
+          <span class="meta-value" id="metaCredits">—</span>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">📝</div>
+        <p>Your transcript will appear here once you upload and transcribe an audio file.</p>
+      </div>
+
+      <!-- Loading state -->
+      <div class="loading-state" id="loadingState" hidden>
+        <div class="wave-bars">
+          <div class="bar"></div>
+          <div class="bar"></div>
+          <div class="bar"></div>
+          <div class="bar"></div>
+          <div class="bar"></div>
+        </div>
+        <p id="loadingMsg">Transcribing your audio…</p>
+        <span class="loading-hint">This may take a moment depending on file length</span>
+      </div>
+
+      <!-- Transcript Output -->
+      <div class="transcript-output" id="transcriptOutput" hidden></div>
+
+    </section>
+
+  </main>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="alert" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
