@@ -11,26 +11,36 @@
 </head>
 <body>
 
-  <!-- Header -->
   <header class="header">
     <div class="header-inner">
       <div class="logo">
         <span class="logo-icon">🎙</span>
         <span class="logo-text">FroziScribe</span>
       </div>
-      <span class="header-tagline">Audio → Transcript → Images</span>
+      <!-- Pipeline stepper -->
+      <div class="pipeline" id="pipeline">
+        <div class="pipe-step active" id="pipeStep1">
+          <span class="pipe-num">1</span> Transcribe
+        </div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-step" id="pipeStep2">
+          <span class="pipe-num">2</span> Enhance Prompts
+        </div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-step" id="pipeStep3">
+          <span class="pipe-num">3</span> Generate Images
+        </div>
+      </div>
     </div>
   </header>
 
-  <!-- Main Layout -->
   <main class="app-layout">
 
-    <!-- LEFT PANEL: Upload + Controls -->
+    <!-- LEFT PANEL -->
     <section class="panel panel-left" id="uploadPanel">
 
       <div class="panel-title">Upload Audio</div>
 
-      <!-- Drop Zone -->
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload audio file">
         <div class="dropzone-icon">🎵</div>
         <div class="dropzone-text">
@@ -41,7 +51,6 @@
         <input type="file" id="fileInput" accept=".mp3,.wav,.m4a,.ogg,.flac,.webm" hidden />
       </div>
 
-      <!-- File Info (shown after selection) -->
       <div class="file-info" id="fileInfo" hidden>
         <div class="file-info-row">
           <span class="file-info-icon">🎧</span>
@@ -51,8 +60,6 @@
           </div>
           <button class="btn-icon" id="removeFile" title="Remove file" aria-label="Remove file">✕</button>
         </div>
-
-        <!-- Upload Progress -->
         <div class="progress-wrap" id="progressWrap" hidden>
           <div class="progress-bar-track">
             <div class="progress-bar-fill" id="progressBar"></div>
@@ -61,25 +68,40 @@
         </div>
       </div>
 
-      <!-- Transcribe Button -->
+      <!-- Step 1: Transcribe -->
       <button class="btn-primary" id="transcribeBtn" disabled>
-        <span id="transcribeBtnText">Transcribe</span>
+        <span id="transcribeBtnText">1 · Transcribe</span>
         <span class="btn-spinner" id="btnSpinner" hidden></span>
       </button>
 
-      <!-- Generate Images Button (shown after transcription) -->
+      <!-- Step 2: Enhance Prompts -->
+      <button class="btn-primary btn-enhance" id="enhanceBtn" hidden>
+        <span id="enhanceBtnText">2 · Enhance Prompts</span>
+        <span class="btn-spinner" id="enhanceSpinner" hidden></span>
+      </button>
+
+      <!-- Step 2 progress -->
+      <div class="gen-progress-panel" id="enhanceProgressPanel" hidden>
+        <div class="gen-progress-header">
+          <span class="gen-progress-title">✨ Enhancing prompts…</span>
+          <span class="gen-progress-count" id="enhanceCount">0 / 0</span>
+        </div>
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="enhanceProgressBar" style="width:0%"></div>
+        </div>
+        <div class="gen-current-file" id="enhanceCurrentTs"></div>
+      </div>
+
+      <!-- Step 3: Generate Images -->
       <button class="btn-primary btn-generate" id="generateBtn" hidden>
-        <span id="generateBtnText">🖼 Generate Images</span>
+        <span id="generateBtnText">3 · Generate Images</span>
         <span class="btn-spinner" id="generateSpinner" hidden></span>
       </button>
 
-      <!-- Status message -->
-      <div class="status-msg" id="statusMsg" hidden></div>
-
-      <!-- Image Generation Progress Panel -->
+      <!-- Step 3 progress -->
       <div class="gen-progress-panel" id="genProgressPanel" hidden>
         <div class="gen-progress-header">
-          <span class="gen-progress-title">Generating Images…</span>
+          <span class="gen-progress-title">🖼 Generating images…</span>
           <span class="gen-progress-count" id="genCount">0 / 0</span>
         </div>
         <div class="progress-bar-track">
@@ -93,35 +115,33 @@
         <div class="gen-current-file" id="genCurrentFile"></div>
       </div>
 
+      <div class="status-msg" id="statusMsg" hidden></div>
+
     </section>
 
-    <!-- RIGHT PANEL: Transcript + Images -->
-    <section class="panel panel-right" id="transcriptPanel">
+    <!-- RIGHT PANEL -->
+    <section class="panel panel-right" id="mainPanel">
 
-      <!-- Tab bar (shown once images are available) -->
+      <!-- Tab bar -->
       <div class="tab-bar" id="tabBar" hidden>
-        <button class="tab active" id="tabTranscript" data-tab="transcript">Transcript</button>
-        <button class="tab" id="tabImages" data-tab="images">
+        <button class="tab active" id="tabTranscript">Transcript</button>
+        <button class="tab"        id="tabPrompts">
+          Prompts <span class="tab-badge" id="promptBadge" hidden>✓</span>
+        </button>
+        <button class="tab"        id="tabImages">
           Images <span class="tab-badge" id="imageBadge">0</span>
         </button>
       </div>
 
       <!-- ── TRANSCRIPT TAB ── -->
       <div id="viewTranscript">
-
         <div class="panel-header">
-          <div class="panel-title" id="transcriptPanelTitle">Transcript</div>
+          <div class="panel-title">Transcript</div>
           <div class="transcript-actions" id="transcriptActions" hidden>
-            <button class="btn-secondary" id="copyBtn" title="Copy all text">
-              <span>📋</span> Copy all
-            </button>
-            <button class="btn-secondary" id="downloadBtn" title="Download .txt">
-              <span>⬇</span> Download .txt
-            </button>
+            <button class="btn-secondary" id="copyBtn"><span>📋</span> Copy all</button>
+            <button class="btn-secondary" id="downloadBtn"><span>⬇</span> Download .txt</button>
           </div>
         </div>
-
-        <!-- Metadata bar -->
         <div class="meta-bar" id="metaBar" hidden>
           <div class="meta-item">
             <span class="meta-label">Duration</span>
@@ -140,29 +160,32 @@
             <span class="meta-value" id="metaCredits">—</span>
           </div>
         </div>
-
-        <!-- Empty state -->
         <div class="empty-state" id="emptyState">
           <div class="empty-icon">📝</div>
-          <p>Your transcript will appear here once you upload and transcribe an audio file.</p>
+          <p>Upload and transcribe an audio file to get started.</p>
         </div>
-
-        <!-- Loading state -->
         <div class="loading-state" id="loadingState" hidden>
           <div class="wave-bars">
-            <div class="bar"></div>
-            <div class="bar"></div>
-            <div class="bar"></div>
-            <div class="bar"></div>
-            <div class="bar"></div>
+            <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+            <div class="bar"></div><div class="bar"></div>
           </div>
           <p id="loadingMsg">Transcribing your audio…</p>
           <span class="loading-hint">This may take a moment depending on file length</span>
         </div>
-
-        <!-- Transcript Output -->
         <div class="transcript-output" id="transcriptOutput" hidden></div>
+      </div>
 
+      <!-- ── PROMPTS TAB ── -->
+      <div id="viewPrompts" hidden>
+        <div class="panel-header">
+          <div class="panel-title">Enhanced Scene Prompts</div>
+          <div class="prompts-meta" id="promptsMeta"></div>
+        </div>
+        <div class="empty-state" id="promptsEmpty">
+          <div class="empty-icon">✨</div>
+          <p>Click "Enhance Prompts" to generate visual scene descriptions for each segment.</p>
+        </div>
+        <div class="prompts-output" id="promptsOutput" hidden></div>
       </div>
 
       <!-- ── IMAGES TAB ── -->
@@ -183,9 +206,7 @@
 
   </main>
 
-  <!-- Toast -->
   <div class="toast" id="toast" role="alert" aria-live="polite"></div>
-
   <script src="app.js"></script>
 </body>
 </html>

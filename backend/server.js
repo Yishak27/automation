@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const uploadRouter   = require('./routes/upload');
 const transcribeRouter = require('./routes/transcribe');
+const enhanceRouter  = require('./routes/enhance');
 const generateRouter = require('./routes/generate');
 
 const app  = express();
@@ -30,6 +31,7 @@ app.use('/output', express.static(outputDir));
 // Routes
 app.use('/upload-audio',    uploadRouter);
 app.use('/transcribe',      transcribeRouter);
+app.use('/enhance-prompts', enhanceRouter);
 app.use('/generate-images', generateRouter);
 
 // Health check
