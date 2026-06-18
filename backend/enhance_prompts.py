@@ -1,20 +1,21 @@
 """
-FroziScribe — Scene Prompt Enhancement Engine (Phase 3)
-=======================================================
-Middleware between transcript and image generation.
+FroziScribe — AI Scene Prompt Generator (Phase 3)
+==================================================
+Uses the Gemini API to generate rich, narrative-aware image prompts
+for each transcript segment, matching the reference whiteboard-doodle
+animation style exactly.
 
-Responsibilities:
-  - Read transcript segments (JSON)
-  - Analyze narrative context (prev + current + next)
-  - Apply visual translation rules
-  - Enforce character consistency (same stick figure throughout)
-  - Enforce scene continuity (evolve rather than reset every scene)
-  - Output: /output/image_prompts_[topic].txt
-
-Does NOT generate images. Only produces prompts.
+Each output prompt follows this exact format:
+  Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines,
+  slightly imperfect sketchy marker lines, [background], [scene description],
+  [optional bold ALL CAPS label], no gradients, no shadows, no textures,
+  no photorealism, no 3D, 16:9 aspect ratio, educational YouTube explainer
+  doodle style.
 
 Usage (called by Node.js):
   python enhance_prompts.py <segments_json_path> <output_dir> [topic]
+
+  GEMINI_API_KEY must be set as an environment variable.
 
 Prints JSON progress lines to stdout:
   {"type": "progress", "done": N, "total": N, "timestamp": "[0:00]"}
@@ -27,270 +28,247 @@ import json
 import os
 import re
 import time
+import urllib.request
 
-# ── Character reference (reused in every prompt) ──────────────
-CHARACTER_REF = (
-    "simple stick figure character with a large perfectly circular head, "
-    "two small dot eyes, tiny simple mouth, stick body with line arms and legs, "
-    "bold black outline, white filled body"
+# ── Fixed style bookends — every prompt starts and ends with these ──
+STYLE_HEADER = (
+    "Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines, "
+    "slightly imperfect sketchy marker lines"
+)
+STYLE_FOOTER = (
+    "no gradients, no shadows, no textures, no photorealism, no 3D, "
+    "16:9 aspect ratio, educational YouTube explainer doodle style"
 )
 
-# ── Fixed style suffix appended to every prompt ───────────────
-STYLE_CORE = (
-    "hand-drawn 2D doodle cartoon animation style, "
-    "flat colors only, bold thick black outlines, "
-    "slightly imperfect sketchy marker line quality, "
-    "pure white background, "
-    "minimal color palette (muted blue, warm grey, accent red or yellow only), "
-    "educational YouTube explainer doodle style, "
-    "16:9 aspect ratio, "
-    "no gradients, no shadows, no textures, no photorealism, "
-    "no 3D rendering, no realistic art style, no anime, no Disney style, "
-    "no polished vector art, no complex backgrounds, no text unless specified"
-)
+# ── System prompt for Gemini ──────────────────────────────────
+# This is the core of the whole system. It teaches Gemini to write
+# prompts that match the reference whiteboard-doodle style exactly.
+SYSTEM_INSTRUCTION = """You are a visual prompt writer for an educational whiteboard-doodle animation series (like Kurzgesagt, TED-Ed, or "What I've Learned" on YouTube).
 
-# ── Visual translation dictionary ─────────────────────────────
-# Maps abstract concepts → concrete visual descriptions
-VISUAL_TRANSLATIONS = [
-    # Time / scale
-    (r'\bmillions? of years?\b',        'large hourglass with label "MILLIONS OF YEARS" in bold ALL CAPS red text'),
-    (r'\bthousands? of years?\b',       'timeline arrow spanning left to right labeled "THOUSANDS OF YEARS"'),
-    (r'\bhundreds? of years?\b',        'old scroll or calendar labeled "HUNDREDS OF YEARS"'),
-    (r'\ball of (human )?history\b',    'long horizontal timeline arrow with primitive human on left and modern human on right'),
-    (r'\bevolution\b',                   'left-to-right progression showing simple creature evolving to modern human with arrow'),
-    (r'\bfor the first time\b',         'bold ALL CAPS red text "FOR THE FIRST TIME" above the scene'),
+Your job: given a short transcript segment (a few seconds of narration), write ONLY the middle scene-description part of an image generation prompt.
 
-    # Mental / cognitive
-    (r'\bbrain\b',                       'simple drawn brain icon with bold outline'),
-    (r'\bcan\'?t tell the difference\b','confused stick figure with question marks, two identical objects side by side'),
-    (r'\bdon\'?t (even )?know\b',       'stick figure with large question mark above head'),
-    (r'\bthink(s|ing)?\b',              'thought bubble above stick figure head'),
-    (r'\bfeel(s|ing)?\b',               'small emotion lines radiating from stick figure chest area'),
-    (r'\bmemory\b',                      'stick figure with thought bubble containing a small filmstrip icon'),
-    (r'\bconfused?\b',                   'stick figure with spiral eyes and question marks floating around head'),
+THE FIXED WRAPPER (do NOT include this in your output — it is added automatically):
+  PREFIX: "Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines, slightly imperfect sketchy marker lines, "
+  SUFFIX: ", no gradients, no shadows, no textures, no photorealism, no 3D, 16:9 aspect ratio, educational YouTube explainer doodle style."
 
-    # Emotion
-    (r'\bhappy|happiness\b',             'stick figure with wide curved smile and small radiant lines around body'),
-    (r'\bsad|sadness\b',                 'stick figure with downturned mouth and small tear drop'),
-    (r'\bfear|afraid|scared\b',          'stick figure with wide open circle eyes and small shaking lines'),
-    (r'\bangry|anger\b',                 'stick figure with furrowed brow lines and red face tint'),
-    (r'\blone(ly|liness)\b',             'single small stick figure in center of wide empty white space'),
+YOUR OUTPUT MUST:
+1. Start with the background color/setting (e.g. "white background," or "solid orange background suggesting firelight," or "tan background suggesting ancient world,")
+2. Describe 1–3 specific drawable objects or characters, each with flat color, bold outline, and simple shape
+3. Include a stick figure only when the narration describes a human action or reaction. The stick figure always has: large perfectly round circle head, two small dot eyes, tiny curved mouth, line body, line arms and legs, white fill, bold black outline
+4. Include a bold ALL CAPS text label when the moment calls for emphasis — format: bold ALL CAPS [COLOR] text at top reads "[LABEL]"
+5. Use yellow diagonal arrows with ALL CAPS labels when pointing at specific objects (e.g. "yellow diagonal arrow labeled 'ADENOSINE' pointing at the molecule")
+6. Use color deliberately: green checkmark = good, red X = bad/denied, yellow = highlight/label, red = warning/emphasis, sky blue = calm/cool objects
+7. Keep it tight: 1 sentence of scene description, concise, drawable
 
-    # Danger / warning
-    (r'\bdanger(ous)?\b',               'bold red triangle warning symbol with exclamation mark'),
-    (r'\bdead|death|die(d|s)?\b',       'simple skull and crossbones icon in bold black outline'),
-    (r'\bkill(ed|s|ing)?\b',            'bold red X symbol'),
-    (r'\bwar\b',                          'two stick figure groups facing each other with a bold red line dividing them'),
-    (r'\bpain\b',                         'stick figure holding injured area with small red star burst'),
+YOUR OUTPUT MUST NOT:
+- Include the style header or footer (added automatically)
+- Be longer than 60 words
+- Use vague words like "showing", "representing", "depicting" — describe the actual drawn object
+- Include gradients, shadows, textures, or realistic details
+- Include any text other than what should appear as bold labels in the image
 
-    # Society / people
-    (r'\beveryone\b',                    'crowd of small identical stick figures arranged in rows'),
-    (r'\bno one\b',                       'completely empty white scene with only floor line'),
-    (r'\bgovernment\b',                   'simple building with columns and a flag on top'),
-    (r'\bsociet(y|ies)\b',               'group of diverse stick figures standing together'),
-    (r'\bfamil(y|ies)\b',               'two taller stick figures and one shorter stick figure standing together'),
-    (r'\bchildren|kids\b',               'two small stick figures with oversized round heads'),
+EXAMPLES OF GOOD OUTPUT (just the middle part):
+- "white background, a large cartoon lightbulb centered in frame with bold ALL CAPS black label "ELECTRICITY" and a yellow diagonal arrow, stick figure beside it pointing at the bulb with a frustrated expression, bold ALL CAPS red text at top reads "NEVER DESIGNED FOR THIS","
+- "solid orange background suggesting firelight and ancient night, a large cartoon campfire centered in frame with simple orange and yellow flame shapes, stick figure seated beside it with calm relaxed expression, bold ALL CAPS yellow text at top reads "DESIGNED FOR FIRELIGHT","
+- "white background, split stick figure — left half with drooping tired eyes labeled "EXHAUSTED", right half with wide alert eyes labeled "WIDE AWAKE", a jagged line dividing the two halves, bold ALL CAPS red text at top reads "MIDNIGHT CONTRADICTION","
+- "white background, stick figure lying flat on a simple sky-blue mattress, white pillow, three ZZZ letters above, bold ALL CAPS green text at top reads "SLEEP IS IMPORTANT","
+- "white background, stick figure standing, one arm extended pointing at a large sky-blue cartoon fridge, bold yellow diagonal arrow labeled "12 FEET" between them,"
 
-    # Money / economy
-    (r'\bmoney\b',                        'simple paper bill icon with dollar sign'),
-    (r'\brich\b',                          'stick figure with top hat and money bags'),
-    (r'\bpoor\b',                          'stick figure with torn clothes and empty pockets'),
-    (r'\beconom(y|ic)\b',               'simple bar chart with up arrow'),
+FORMAT: Output ONLY the scene description ending with a comma. No explanation, no preamble, no quotes around the whole thing."""
 
-    # Science / nature
-    (r'\bplanet\b',                       'simple circle with ring around it representing a planet'),
-    (r'\bearth\b',                         'simple globe circle with rough land mass outlines'),
-    (r'\bsun\b',                           'simple circle with radiating lines around it'),
-    (r'\btemperature\b',                  'simple thermometer icon'),
-    (r'\bwater\b',                         'simple wavy blue lines'),
-    (r'\bfire\b',                          'simple orange and red flame shape'),
-    (r'\benerg(y|ies)\b',               'lightning bolt symbol in yellow with black outline'),
+# ── Gemini API call ───────────────────────────────────────────
 
-    # Actions
-    (r'\bwalking?|walk(ed|s)?\b',       'stick figure mid-stride with one leg forward'),
-    (r'\brunning?\b',                     'stick figure leaning forward with legs spread in running pose'),
-    (r'\bsitting?\b',                     'stick figure seated on a simple chair'),
-    (r'\bsleeping?\b',                    'stick figure lying horizontal with "zzz" above head'),
-    (r'\bworking?\b',                     'stick figure at a simple desk with papers'),
-    (r'\btalking?|speaking?\b',         'stick figure with small speech bubble'),
-    (r'\blooking?\b',                     'stick figure with hand above eyes as visor'),
-]
-
-# ── Helpers ───────────────────────────────────────────────────
-
-def emit(obj):
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
-
-def slugify(text):
-    """Turn a phrase into a filename-safe slug."""
-    text = text.lower().strip()
-    text = re.sub(r'[^\w\s-]', '', text)
-    text = re.sub(r'[\s_-]+', '_', text)
-    return text[:40].strip('_')
-
-def apply_visual_translations(text):
+def call_gemini(prompt_text: str, api_key: str, retries: int = 3) -> str | None:
     """
-    Scan text for abstract concepts and return a list of visual
-    description additions. Does not replace the text itself.
+    Call Gemini 1.5 Flash to generate a scene description.
+    Returns the text response or None on failure.
     """
-    additions = []
-    lower = text.lower()
-    for pattern, visual in VISUAL_TRANSLATIONS:
-        if re.search(pattern, lower):
-            additions.append(visual)
-    return additions
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-1.5-flash:generateContent?key={api_key}"
+    )
 
-def detect_key_labels(text):
+    body = json.dumps({
+        "system_instruction": {
+            "parts": [{"text": SYSTEM_INSTRUCTION}]
+        },
+        "contents": [
+            {"parts": [{"text": prompt_text}]}
+        ],
+        "generationConfig": {
+            "temperature": 0.7,
+            "maxOutputTokens": 300,
+        }
+    }).encode("utf-8")
+
+    for attempt in range(1, retries + 1):
+        try:
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": "FroziScribe/3.0"
+                },
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    text = data["candidates"][0]["content"]["parts"][0]["text"]
+                    return text.strip()
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(2 ** attempt)  # exponential backoff
+
+    return None
+
+# ── Build the user message for Gemini ────────────────────────
+
+def build_user_message(segments: list, index: int) -> str:
     """
-    Find words/phrases that should become bold ALL CAPS red text labels.
-    Returns list of label strings.
+    Build a context-rich message for Gemini: prev + current + next segment.
+    This gives the model enough context to understand the narrative flow.
     """
-    labels = []
-    # Short, punchy phrases (2–3 words) that are thesis statements
-    patterns = [
-        r'\bright now\b',
-        r'\bthe truth\b',
-        r'\bthe problem\b',
-        r'\bthe answer\b',
-        r'\bthe solution\b',
-        r'\bwhy\b',
-        r'\bhow\b',
-        r'\bwhat if\b',
-        r'\bthe real\b',
-        r'\bnormal\b',
-        r'\bnot normal\b',
-        r'\bhuman history\b',
-        r'\bfact\b',
-        r'\bwarning\b',
-    ]
-    for p in patterns:
-        m = re.search(p, text, re.IGNORECASE)
-        if m:
-            labels.append(m.group(0).upper())
-    return labels[:1]  # max 1 label per scene to avoid clutter
+    curr = segments[index]
+    prev = segments[index - 1] if index > 0 else None
+    nxt  = segments[index + 1] if index < len(segments) - 1 else None
 
-def is_same_scene(prev_text, curr_text):
+    lines = []
+
+    if prev:
+        lines.append(f"PREVIOUS (for context only): {prev['text'].strip()}")
+
+    lines.append(f"CURRENT SEGMENT (write the scene for THIS): {curr['text'].strip()}")
+
+    if nxt:
+        lines.append(f"NEXT (for context only): {nxt['text'].strip()}")
+
+    lines.append("")
+    lines.append("Write the scene description for the CURRENT SEGMENT only.")
+
+    return "\n".join(lines)
+
+# ── Assemble the full prompt ──────────────────────────────────
+
+def assemble_prompt(scene_description: str) -> str:
     """
-    Heuristic: if the two segments share significant vocabulary,
-    treat them as the same continuing scene.
+    Wrap the AI-generated scene description with the fixed style bookends.
     """
-    if not prev_text:
-        return False
-    prev_words = set(re.findall(r'\b\w{4,}\b', prev_text.lower()))
-    curr_words = set(re.findall(r'\b\w{4,}\b', curr_text.lower()))
-    if not prev_words or not curr_words:
-        return False
-    overlap = len(prev_words & curr_words) / min(len(prev_words), len(curr_words))
-    return overlap >= 0.35
+    # Clean up the scene description
+    desc = scene_description.strip()
+    # Ensure it ends with a comma before the footer
+    if not desc.endswith(","):
+        desc = desc.rstrip(".") + ","
 
-def infer_environment(text):
-    """Infer a simple background environment from text."""
-    lower = text.lower()
-    if any(w in lower for w in ['room', 'house', 'home', 'inside', 'indoor', 'wall', 'chair', 'desk', 'bed']):
-        return "simple indoor room with a single wall line visible on the left, floor line at the bottom"
-    if any(w in lower for w in ['office', 'work', 'meeting', 'computer']):
-        return "minimal office environment, desk outline visible"
-    if any(w in lower for w in ['street', 'city', 'outside', 'outdoor', 'road', 'walk']):
-        return "minimal outdoor scene with a simple horizon line"
-    if any(w in lower for w in ['school', 'class', 'learn', 'teach', 'student']):
-        return "minimal classroom, simple chalkboard outline in background"
-    if any(w in lower for w in ['hospital', 'doctor', 'medical', 'health']):
-        return "minimal clinical white room"
-    return "pure white background with only a simple floor ground line"
+    return f"{STYLE_HEADER}, {desc} {STYLE_FOOTER}."
 
-def build_scene_prompt(segments, index):
+# ── Fallback: rule-based prompt when Gemini is unavailable ───
+
+def fallback_prompt(segments: list, index: int) -> str:
     """
-    Core function: turn one transcript segment into a full visual prompt.
-    Uses prev + current + next for context.
+    Simple fallback used when no API key is set or Gemini fails.
+    Still produces the correct format, just with less scene intelligence.
     """
-    curr       = segments[index]
-    curr_text  = curr['text'].strip()
-    timestamp  = curr.get('timestamp', f"[{curr.get('start', 0)}:00]")
-    prev_text  = segments[index - 1]['text'].strip() if index > 0 else ''
-    next_text  = segments[index + 1]['text'].strip() if index < len(segments) - 1 else ''
-    same_scene = is_same_scene(prev_text, curr_text)
+    curr_text = segments[index]['text'].strip()
 
-    # ── Visual elements ──────────────────────────────────────
-    visuals    = apply_visual_translations(curr_text)
-    # Add context from surrounding segments too
-    if prev_text:
-        visuals += apply_visual_translations(prev_text)
-    if next_text:
-        visuals += apply_visual_translations(next_text)
-    # Deduplicate while preserving order
-    seen = set()
-    unique_visuals = []
-    for v in visuals:
-        if v not in seen:
-            seen.add(v)
-            unique_visuals.append(v)
-    visuals = unique_visuals[:3]  # max 3 visual elements per scene
-
-    # ── Labels ───────────────────────────────────────────────
-    labels = detect_key_labels(curr_text)
-
-    # ── Environment ──────────────────────────────────────────
-    environment = infer_environment(curr_text + ' ' + prev_text)
-
-    # ── Build prompt parts ────────────────────────────────────
-    parts = [STYLE_CORE]
-
-    # Character
-    parts.append(f"the main character is a {CHARACTER_REF}")
-
-    # Continuity vs new scene
-    if same_scene and index > 0:
-        parts.append(
-            "same scene continuing from the previous frame, "
-            "same character position and environment, "
-            "only expression or one visual element changes"
-        )
+    # Detect background
+    lower = curr_text.lower()
+    if any(w in lower for w in ['fire', 'campfire', 'ancient', 'flame', 'torch']):
+        bg = "solid orange background suggesting firelight and ancient night"
+    elif any(w in lower for w in ['old', 'history', 'prehistoric', 'cave', 'past', 'early human']):
+        bg = "tan background suggesting ancient world"
+    elif any(w in lower for w in ['night', 'dark', 'sleep', 'bed', 'dream']):
+        bg = "dark navy background suggesting nighttime"
     else:
-        parts.append(f"{environment}")
+        bg = "white background"
 
-    # Scene action / subject — the core of this segment
-    parts.append(f"scene depicts: {curr_text}")
+    # Detect label
+    label = _detect_label(curr_text)
+    label_str = ""
+    if label:
+        label_str = f", bold ALL CAPS red text at top reads \"{label}\""
 
-    # Visual translations
-    if visuals:
-        parts.append("visual elements include: " + ", ".join(visuals))
+    # Detect primary object / action
+    obj = _detect_object(curr_text)
 
-    # Labels / text overlays
-    if labels:
-        label_str = ", ".join(f'bold ALL CAPS red text reading "{lb}"' for lb in labels)
-        parts.append(f"text overlay: {label_str} positioned at the top of the frame")
+    scene = f"{bg}, {obj}{label_str},"
+    return assemble_prompt(scene)
 
-    # Always end with character ref for consistency
-    parts.append(f"character consistency: {CHARACTER_REF} must match all other frames")
+def _detect_label(text: str) -> str | None:
+    LABELS = [
+        (r'\bright now\b',           "RIGHT NOW"),
+        (r'\bthe problem\b',         "THE PROBLEM"),
+        (r'\bthe solution\b',        "THE SOLUTION"),
+        (r'\bimportant\b',           "IMPORTANT"),
+        (r'\bwarning\b',             "WARNING"),
+        (r'\bremember\b',            "REMEMBER"),
+        (r'\bfor the first time\b',  "FOR THE FIRST TIME"),
+        (r'\bhuman history\b',       "HUMAN HISTORY"),
+        (r'\bstep (\d+)\b',          None),   # dynamic
+        (r'\bfact\b',                "FACT"),
+        (r'\bstop\b',                "STOP"),
+    ]
+    for pattern, label in LABELS:
+        m = re.search(pattern, text, re.IGNORECASE)
+        if m:
+            if label is None:
+                return m.group(0).upper()
+            return label
+    return None
 
-    return ", ".join(parts)
+def _detect_object(text: str) -> str:
+    lower = text.lower()
+    if re.search(r'\bsleep(ing)?\b|\bbed\b|\bnap\b', lower):
+        return "stick figure lying flat on a simple sky-blue mattress with white pillow, three ZZZ letters above"
+    if re.search(r'\brun(ning)?\b', lower):
+        return "stick figure in full running stride, leaning forward, motion lines behind"
+    if re.search(r'\bsit(ting)?\b|\bchair\b', lower):
+        return "stick figure seated on a simple wooden chair with armrests, legs dangling"
+    if re.search(r'\bbrain\b', lower):
+        return "simple cartoon brain icon: two rounded lobes with squiggly dividing line, bold black outline"
+    if re.search(r'\bphone\b|\bscreen\b|\bdevice\b', lower):
+        return "simple flat rectangle smartphone with bright cobalt blue glowing screen"
+    if re.search(r'\beat(ing)?\b|\bfood\b|\bmeal\b', lower):
+        return "stick figure holding a fork, simple white plate with round food items"
+    if re.search(r'\bhappy|celebrat\b', lower):
+        return "stick figure with both arms raised in V-shape, small star bursts around body"
+    if re.search(r'\bsad|tired|exhaust\b', lower):
+        return "stick figure with slumped posture, downturned mouth, small teardrop"
+    # Generic fallback
+    return "stick figure standing center frame with neutral expression, arms slightly out"
 
 # ── Derive topic from transcript ──────────────────────────────
 
-def derive_topic(segments):
-    """Extract a short topic slug from the most common content words."""
+def derive_topic(segments: list) -> str:
     all_text = ' '.join(s['text'] for s in segments).lower()
-    # Remove stopwords
     stopwords = {
         'the','a','an','is','are','was','were','be','been','being',
         'have','has','had','do','does','did','will','would','could',
-        'should','may','might','shall','can','need','dare','ought',
-        'that','this','these','those','it','its','they','them','their',
-        'we','our','you','your','he','she','his','her','i','my','me',
-        'and','but','or','nor','for','yet','so','at','by','from','in',
-        'into','of','off','on','onto','out','over','to','up','with',
-        'not','no','just','also','than','then','when','where','which',
-        'who','whom','how','what','why','all','each','every','more',
-        'most','other','some','such','only','same','too','very','now',
-        'even','still','back','through','after','before'
+        'should','may','might','shall','can','that','this','these',
+        'those','it','its','they','them','their','we','our','you',
+        'your','he','she','his','her','i','my','me','and','but','or',
+        'nor','for','yet','so','at','by','from','in','into','of','off',
+        'on','onto','out','over','to','up','with','not','no','just',
+        'also','than','then','when','where','which','who','how','what',
+        'why','all','each','every','more','most','other','some','such',
+        'only','same','too','very','now','even','still','back','after',
+        'before','through','about','like','know','think','want','need',
     }
     words = re.findall(r'\b[a-z]{4,}\b', all_text)
-    freq  = {}
+    freq: dict[str, int] = {}
     for w in words:
         if w not in stopwords:
             freq[w] = freq.get(w, 0) + 1
     top = sorted(freq, key=lambda w: freq[w], reverse=True)[:3]
-    return slugify('_'.join(top)) if top else 'transcript'
+    slug = '_'.join(top)[:40].strip('_') if top else 'transcript'
+    slug = re.sub(r'[^\w]', '_', slug)
+    return slug
+
+# ── Emit helper ───────────────────────────────────────────────
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 # ── Main ──────────────────────────────────────────────────────
 
@@ -303,7 +281,13 @@ def main():
     output_dir    = sys.argv[2]
     topic_arg     = sys.argv[3] if len(sys.argv) > 3 else None
 
-    # Load segments
+    # API key from env
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        emit({"type": "log", "message": "Gemini API key found — generating AI-powered scene descriptions."})
+    else:
+        emit({"type": "log", "message": "No GEMINI_API_KEY set — using fallback rule-based prompts. Set the key for best results."})
+
     try:
         with open(segments_path, 'r', encoding='utf-8') as f:
             segments = json.load(f)
@@ -323,11 +307,23 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
 
     lines = []
+
     for i, seg in enumerate(segments):
         timestamp = seg.get('timestamp', f"[{seg.get('start', i)}:00]")
-        prompt    = build_scene_prompt(segments, i)
 
-        lines.append(f"{timestamp} {prompt}")
+        if api_key:
+            user_msg = build_user_message(segments, i)
+            scene_desc = call_gemini(user_msg, api_key)
+            if scene_desc:
+                full_prompt = assemble_prompt(scene_desc)
+            else:
+                # Gemini failed for this segment — fall back gracefully
+                emit({"type": "log", "message": f"Gemini failed for {timestamp}, using fallback."})
+                full_prompt = fallback_prompt(segments, i)
+        else:
+            full_prompt = fallback_prompt(segments, i)
+
+        lines.append(f"{timestamp} {full_prompt}")
         lines.append('')  # blank line between entries
 
         emit({
@@ -337,7 +333,10 @@ def main():
             "timestamp": timestamp,
         })
 
-    # Write file
+        # Rate limiting: Gemini free tier allows ~15 RPM
+        if api_key and i < total - 1:
+            time.sleep(4.5)
+
     try:
         with open(out_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines))
