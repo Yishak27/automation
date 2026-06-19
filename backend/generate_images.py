@@ -1,13 +1,8 @@
 """
 FroziScribe — Scene Image Generator (Phase 2)
 =============================================
-Takes the prompts file produced by enhance_prompts.py and generates images.
-
-Each prompt already contains its full style description (produced by the
-AI prompt writer), so this script passes them to the image API as-is.
-No style wrapping is applied here — the prompts are self-contained.
-
-Tries Gemini image generation first, falls back to Pollinations if unavailable.
+Generates images using Gemini image generation only.
+Prompts are self-contained (produced by enhance_prompts.py) — passed as-is.
 
 Usage (called by Node.js):
   python generate_images.py <prompts_txt_path> <output_dir> [gemini_api_key]
@@ -15,7 +10,7 @@ Usage (called by Node.js):
   The Gemini API key can also be set via the GEMINI_API_KEY environment variable.
 
 Prints JSON progress lines to stdout:
-  {"type": "progress", "done": N, "total": N, "failed": N, "file": "0-00.png", "success": true, "provider": "gemini"}
+  {"type": "progress", "done": N, "total": N, "failed": N, "file": "0-00.png", "success": true}
   {"type": "done",     "total": N, "done": N, "failed": N, "failedList": [...]}
   {"type": "error",    "message": "..."}
 """
@@ -25,8 +20,8 @@ import json
 import os
 import re
 import time
+import base64
 import urllib.request
-import urllib.parse
 
 # ── Config ────────────────────────────────────────────────────
 IMAGE_WIDTH   = 1920
@@ -35,10 +30,9 @@ RETRY_LIMIT   = 3
 RETRY_DELAY   = 5
 REQUEST_DELAY = 2.0
 
-# Pollinations fallback (turbo model, direct prompt — no extra wrapping)
-POLLINATIONS = (
-    "https://image.pollinations.ai/prompt/{prompt}"
-    "?width={w}&height={h}&nologo=true&model=turbo&enhance=false&seed={seed}"
+GEMINI_IMAGE_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/"
+    "gemini-2.0-flash-preview-image-generation:generateContent?key={api_key}"
 )
 
 # ── Parse prompts file ────────────────────────────────────────
@@ -61,16 +55,13 @@ def ts_to_filename(timestamp: str) -> str:
 
 # ── Gemini image generation ───────────────────────────────────
 
-def download_image_gemini(prompt: str, filepath: str, api_key: str) -> bool:
+def generate_image(prompt: str, filepath: str, api_key: str) -> bool:
     """
-    Generate image via Gemini image generation API.
-    The prompt is self-contained — passed directly with no modification.
-    Returns True on success, False on any failure.
+    Generate one image via Gemini image generation API.
+    The prompt is passed as-is — no extra wrapping applied.
+    Returns True on success, False after all retries exhausted.
     """
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash-preview-image-generation:generateContent?key={api_key}"
-    )
+    url = GEMINI_IMAGE_URL.format(api_key=api_key)
 
     body = json.dumps({
         "contents": [{"parts": [{"text": prompt}]}],
@@ -94,74 +85,34 @@ def download_image_gemini(prompt: str, filepath: str, api_key: str) -> bool:
                     parts = data["candidates"][0]["content"]["parts"]
                     for part in parts:
                         if "inlineData" in part:
-                            import base64
                             img_bytes = base64.b64decode(part["inlineData"]["data"])
                             os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
                             with open(filepath, "wb") as f:
                                 f.write(img_bytes)
                             return True
+                    # Response returned but contained no image part
+                    emit({"type": "log", "message": f"No image in Gemini response for {os.path.basename(filepath)}"})
                     return False
                 raise Exception(f"HTTP {resp.status}")
-        except Exception:
+
+        except Exception as e:
+            emit({"type": "log", "message": f"Attempt {attempt}/{RETRY_LIMIT} failed for {os.path.basename(filepath)}: {e}"})
             if attempt < RETRY_LIMIT:
-                time.sleep(RETRY_DELAY)
+                time.sleep(RETRY_DELAY * attempt)
 
     return False
 
-# ── Pollinations fallback ─────────────────────────────────────
-
-def download_image_pollinations(prompt: str, filepath: str, seed: int = 42) -> bool:
-    """
-    Download image from Pollinations.
-    The prompt is self-contained — passed directly with no modification.
-    Returns True on success.
-    """
-    encoded = urllib.parse.quote(prompt, safe="")
-    url = POLLINATIONS.format(
-        prompt=encoded,
-        w=IMAGE_WIDTH,
-        h=IMAGE_HEIGHT,
-        seed=seed,
-    )
-    for attempt in range(1, RETRY_LIMIT + 1):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "FroziScribe/3.0"})
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                if resp.status == 200:
-                    data = resp.read()
-                    os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
-                    with open(filepath, "wb") as f:
-                        f.write(data)
-                    return True
-                raise Exception(f"HTTP {resp.status}")
-        except Exception:
-            if attempt < RETRY_LIMIT:
-                time.sleep(RETRY_DELAY)
-    return False
-
-# ── Unified download ──────────────────────────────────────────
-
-def download_image(prompt: str, filepath: str, seed: int, gemini_key: str) -> tuple[bool, str]:
-    if gemini_key:
-        ok = download_image_gemini(prompt, filepath, gemini_key)
-        if ok:
-            return True, "gemini"
-        emit({"type": "log", "message": f"Gemini failed for {os.path.basename(filepath)}, falling back to Pollinations"})
-
-    ok = download_image_pollinations(prompt, filepath, seed)
-    return ok, "pollinations"
-
-# ── Placeholder ───────────────────────────────────────────────
+# ── Placeholder for failed images ────────────────────────────
 
 def write_placeholder(filepath: str, label: str) -> None:
     try:
         from PIL import Image, ImageDraw
         img  = Image.new("RGB", (IMAGE_WIDTH, IMAGE_HEIGHT), color=(255, 255, 255))
         draw = ImageDraw.Draw(img)
-        draw.rectangle([10, 10, IMAGE_WIDTH-10, IMAGE_HEIGHT-10], outline=(200, 200, 200), width=3)
+        draw.rectangle([10, 10, IMAGE_WIDTH - 10, IMAGE_HEIGHT - 10], outline=(200, 200, 200), width=3)
         draw.text(
             (IMAGE_WIDTH // 2, IMAGE_HEIGHT // 2),
-            f"{label}\nImage unavailable",
+            f"{label}\nImage generation failed",
             fill=(160, 160, 160),
             anchor="mm"
         )
@@ -190,14 +141,16 @@ def main():
     output_dir   = sys.argv[2]
     images_dir   = os.path.join(output_dir, "images")
 
-    gemini_key = sys.argv[3].strip() if len(sys.argv) >= 4 else ""
-    if not gemini_key:
-        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    # API key: CLI arg takes priority, then env var
+    api_key = sys.argv[3].strip() if len(sys.argv) >= 4 else ""
+    if not api_key:
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-    if gemini_key:
-        emit({"type": "log", "message": "Gemini API key found — will try Gemini image generation first."})
-    else:
-        emit({"type": "log", "message": "No Gemini API key — using Pollinations only."})
+    if not api_key:
+        emit({"type": "error", "message": "No Gemini API key found. Set GEMINI_API_KEY in your .env file."})
+        sys.exit(1)
+
+    emit({"type": "log", "message": "Gemini image generation ready."})
 
     try:
         entries = parse_prompts_file(prompts_path)
@@ -227,7 +180,7 @@ def main():
                   "failed": failed, "file": filename, "skipped": True})
             continue
 
-        success, provider = download_image(prompt, filepath, seed=1000 + i, gemini_key=gemini_key)
+        success = generate_image(prompt, filepath, api_key)
 
         if success:
             done += 1
@@ -237,13 +190,12 @@ def main():
             write_placeholder(filepath, timestamp)
 
         emit({
-            "type":     "progress",
-            "done":     done,
-            "total":    total,
-            "failed":   failed,
-            "file":     filename,
-            "success":  success,
-            "provider": provider,
+            "type":    "progress",
+            "done":    done,
+            "total":   total,
+            "failed":  failed,
+            "file":    filename,
+            "success": success,
         })
 
         if i < total - 1:

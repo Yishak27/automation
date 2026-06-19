@@ -30,7 +30,7 @@ import re
 import time
 import urllib.request
 
-# ── Fixed style bookends — every prompt starts and ends with these ──
+# ── Fixed style bookends ──────────────────────────────────────
 STYLE_HEADER = (
     "Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines, "
     "slightly imperfect sketchy marker lines"
@@ -40,49 +40,100 @@ STYLE_FOOTER = (
     "16:9 aspect ratio, educational YouTube explainer doodle style"
 )
 
-# ── System prompt for Gemini ──────────────────────────────────
-# This is the core of the whole system. It teaches Gemini to write
-# prompts that match the reference whiteboard-doodle style exactly.
-SYSTEM_INSTRUCTION = """You are a visual prompt writer for an educational whiteboard-doodle animation series (like Kurzgesagt, TED-Ed, or "What I've Learned" on YouTube).
+# ── System prompt ─────────────────────────────────────────────
+SYSTEM_INSTRUCTION = """You are a visual scene director for an educational whiteboard-doodle animation series in the style of "What I've Learned", Kurzgesagt, or TED-Ed.
 
-Your job: given a short transcript segment (a few seconds of narration), write ONLY the middle scene-description part of an image generation prompt.
+Your ONLY job: read a short transcript segment and write the MIDDLE part of an image-generation prompt that describes exactly what to draw for that moment.
 
-THE FIXED WRAPPER (do NOT include this in your output — it is added automatically):
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+THE FIXED WRAPPER (DO NOT include this — added automatically):
   PREFIX: "Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines, slightly imperfect sketchy marker lines, "
   SUFFIX: ", no gradients, no shadows, no textures, no photorealism, no 3D, 16:9 aspect ratio, educational YouTube explainer doodle style."
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-YOUR OUTPUT MUST:
-1. Start with the background color/setting (e.g. "white background," or "solid orange background suggesting firelight," or "tan background suggesting ancient world,")
-2. Describe 1–3 specific drawable objects or characters, each with flat color, bold outline, and simple shape
-3. Include a stick figure only when the narration describes a human action or reaction. The stick figure always has: large perfectly round circle head, two small dot eyes, tiny curved mouth, line body, line arms and legs, white fill, bold black outline
-4. Include a bold ALL CAPS text label when the moment calls for emphasis — format: bold ALL CAPS [COLOR] text at top reads "[LABEL]"
-5. Use yellow diagonal arrows with ALL CAPS labels when pointing at specific objects (e.g. "yellow diagonal arrow labeled 'ADENOSINE' pointing at the molecule")
-6. Use color deliberately: green checkmark = good, red X = bad/denied, yellow = highlight/label, red = warning/emphasis, sky blue = calm/cool objects
-7. Keep it tight: 1 sentence of scene description, concise, drawable
+CORE RULE — BE LITERAL:
+Take the exact words of the transcript and draw them. Do not be abstract. Do not say "representing" or "symbolizing". Describe the actual objects that appear on screen.
 
-YOUR OUTPUT MUST NOT:
-- Include the style header or footer (added automatically)
-- Be longer than 60 words
-- Use vague words like "showing", "representing", "depicting" — describe the actual drawn object
-- Include gradients, shadows, textures, or realistic details
-- Include any text other than what should appear as bold labels in the image
+Examples of LITERAL translation:
+  "temperature controlled room" → draw a thermostat on the wall with a dial
+  "refrigerator 12 feet away"  → draw a chunky cartoon fridge, yellow arrow labeled "12 FEET"
+  "run from anything today"    → draw a tiger silhouette with a large red X over it
+  "gone hungry"                → draw an empty plate or a green checkmark over a food bowl
+  "slept on the ground"        → draw a stick figure lying on a flat mattress with green checkmark above
+  "software written thousands of years ago" → draw a cartoon brain/computer with "SOFTWARE: 50,000 BC" on it
+  "not received a single update" → draw an update notification box with red X through it, "0 UPDATES" label
+  "every craving"              → draw a stick figure with a donut icon and lightning bolt floating around head
 
-EXAMPLES OF GOOD OUTPUT (just the middle part):
-- "white background, a large cartoon lightbulb centered in frame with bold ALL CAPS black label "ELECTRICITY" and a yellow diagonal arrow, stick figure beside it pointing at the bulb with a frustrated expression, bold ALL CAPS red text at top reads "NEVER DESIGNED FOR THIS","
-- "solid orange background suggesting firelight and ancient night, a large cartoon campfire centered in frame with simple orange and yellow flame shapes, stick figure seated beside it with calm relaxed expression, bold ALL CAPS yellow text at top reads "DESIGNED FOR FIRELIGHT","
-- "white background, split stick figure — left half with drooping tired eyes labeled "EXHAUSTED", right half with wide alert eyes labeled "WIDE AWAKE", a jagged line dividing the two halves, bold ALL CAPS red text at top reads "MIDNIGHT CONTRADICTION","
-- "white background, stick figure lying flat on a simple sky-blue mattress, white pillow, three ZZZ letters above, bold ALL CAPS green text at top reads "SLEEP IS IMPORTANT","
-- "white background, stick figure standing, one arm extended pointing at a large sky-blue cartoon fridge, bold yellow diagonal arrow labeled "12 FEET" between them,"
+STICK FIGURE RULES:
+  - Large perfectly round circle head
+  - Two small solid dot eyes
+  - Tiny curved mouth (smile, neutral, or frown based on emotion)
+  - Stick body, line arms, line legs
+  - White fill, bold black outline, no shading
+  - Use thick brow lines (V-shape for worry/anger, raised arches for surprise/confusion)
 
-FORMAT: Output ONLY the scene description ending with a comma. No explanation, no preamble, no quotes around the whole thing."""
+BACKGROUND RULES:
+  - Default: "white background"
+  - Ancient / prehistoric scenes: "tan background suggesting ancient world"
+  - Firelight / primitive night scenes: "solid orange background"
+  - Night / sleep scenes: "dark navy background"
+  - Only add a wall line or floor line if it's clearly an indoor scene
+
+LABEL RULES — use bold ALL CAPS text labels when:
+  - The transcript says "right now", "today", "this is", "the problem", "the answer", "never", "always" — emphasize it
+  - The scene has a key concept that names what's happening (e.g., "NO RUNNING TODAY", "BUILT FOR SURVIVAL", "0 UPDATES")
+  - Format: bold ALL CAPS [color] text at top of frame reads "[LABEL]"
+  - Color: red for warnings/negatives, black for neutral facts, yellow for ancient/warm scenes
+
+YELLOW ARROW LABELS:
+  - When pointing at a specific object, use: "yellow diagonal arrow labeled '[LABEL]' pointing at the [object]"
+  - Use for distances, names, quantities (e.g., "12 FEET", "DR. CZEISLER", "ADENOSINE")
+
+COLOR PALETTE:
+  - Sky blue: calm objects (mattress, fridge, water, chair seat)
+  - Lime green / bold green: checkmarks, positive outcomes
+  - Red: X marks, warnings, negative labels, danger
+  - Yellow/golden: arrows, labels, ancient/warmth scenes
+  - Keep everything else black outline on white fill
+
+OUTPUT FORMAT RULES:
+  1. Start with background: "white background," or "tan background suggesting ancient world," etc.
+  2. Describe the main visual element(s): what specific objects or characters appear
+  3. Describe the stick figure pose and expression if a person is present
+  4. Add a bold ALL CAPS label if the moment calls for it
+  5. End your output with a comma
+  6. Max 70 words — tight, specific, drawable
+  7. NO explanation, NO preamble, NO quotes around the whole output
+  8. Do NOT include the style header or footer
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PERFECT EXAMPLES (these are the exact quality level required):
+
+Transcript: "Right now, you are sitting in a temperature controlled room, the lights are on"
+Output: white background, a simple stick figure with a large circular head sitting in a chair inside a room, a small rectangle thermostat on the wall with a dial, bold ALL CAPS red text at top of frame reads "RIGHT NOW", neutral dot eyes on the figure, calm relaxed posture,
+
+Transcript: "your food is in a refrigerator 12 feet away, you have not had to run from anything today"
+Output: white background, a chunky cartoon fridge on the right with bold black outline, stick figure on the left pointing at it with a relaxed arm, a yellow diagonal arrow labeled "12 FEET" between them, a small tiger silhouette in the corner with a large red X over it, bold ALL CAPS black text at top reads "NO RUNNING TODAY",
+
+Transcript: "you have not gone hungry, you have not slept on the ground"
+Output: white background, stick figure seated beside a full round cartoon bowl of food, a large green checkmark above the bowl, figure has a neutral relaxed expression, a simple flat mattress beside the figure with another green checkmark above it, bold ALL CAPS black text at top reads "ALL GOOD",
+
+Transcript: "it is running software that was written tens of thousands of years ago"
+Output: white background, a large cartoon brain drawn as a chunky computer monitor with a screen reading "SOFTWARE: 50,000 BC" in bold ALL CAPS black text, a yellow diagonal arrow pointing at it labeled "STILL RUNNING", bold ALL CAPS red text at top reads "OLD SOFTWARE",
+
+Transcript: "your body does not know what year it is, it has no idea you live in a city"
+Output: white background, a cartoon human body outline with a large question mark where the brain would be, a simple flat city skyline on the right side of frame, bold ALL CAPS red text at top reads "NO IDEA WHAT YEAR IT IS",
+
+Transcript: "every twitch, every craving, every inexplicable urge, they all have a reason"
+Output: white background, stick figure with three small cartoon icons floating around it — a lightning bolt for twitch, a donut for craving, and a spiral for urge — each with a black arrow pointing at the figure, figure looks overwhelmed with furrowed brow lines, bold ALL CAPS black text at top reads "ALL HAVE A REASON",
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Now write the scene description for the CURRENT SEGMENT only. Output ONLY the scene description ending with a comma."""
 
 # ── Gemini API call ───────────────────────────────────────────
 
-def call_gemini(prompt_text: str, api_key: str, retries: int = 3) -> str | None:
-    """
-    Call Gemini 1.5 Flash to generate a scene description.
-    Returns the text response or None on failure.
-    """
+def call_gemini(user_message: str, api_key: str, retries: int = 3) -> str | None:
+    """Call Gemini 1.5 Flash to generate a scene description."""
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"gemini-1.5-flash:generateContent?key={api_key}"
@@ -93,11 +144,11 @@ def call_gemini(prompt_text: str, api_key: str, retries: int = 3) -> str | None:
             "parts": [{"text": SYSTEM_INSTRUCTION}]
         },
         "contents": [
-            {"parts": [{"text": prompt_text}]}
+            {"parts": [{"text": user_message}]}
         ],
         "generationConfig": {
-            "temperature": 0.7,
-            "maxOutputTokens": 300,
+            "temperature": 0.65,
+            "maxOutputTokens": 350,
         }
     }).encode("utf-8")
 
@@ -117,128 +168,115 @@ def call_gemini(prompt_text: str, api_key: str, retries: int = 3) -> str | None:
                     data = json.loads(resp.read().decode("utf-8"))
                     text = data["candidates"][0]["content"]["parts"][0]["text"]
                     return text.strip()
-        except Exception as e:
+        except Exception:
             if attempt < retries:
-                time.sleep(2 ** attempt)  # exponential backoff
+                time.sleep(2 ** attempt)
 
     return None
 
-# ── Build the user message for Gemini ────────────────────────
+# ── Build user message ────────────────────────────────────────
 
 def build_user_message(segments: list, index: int) -> str:
-    """
-    Build a context-rich message for Gemini: prev + current + next segment.
-    This gives the model enough context to understand the narrative flow.
-    """
+    """Build context-rich message: prev + current + next for narrative continuity."""
     curr = segments[index]
     prev = segments[index - 1] if index > 0 else None
     nxt  = segments[index + 1] if index < len(segments) - 1 else None
 
     lines = []
-
     if prev:
-        lines.append(f"PREVIOUS (for context only): {prev['text'].strip()}")
-
-    lines.append(f"CURRENT SEGMENT (write the scene for THIS): {curr['text'].strip()}")
-
+        lines.append(f"PREVIOUS SEGMENT (context only, do NOT draw this): {prev['text'].strip()}")
+        lines.append("")
+    lines.append(f"CURRENT SEGMENT (write the scene for THIS ONE): {curr['text'].strip()}")
     if nxt:
-        lines.append(f"NEXT (for context only): {nxt['text'].strip()}")
-
+        lines.append("")
+        lines.append(f"NEXT SEGMENT (context only, do NOT draw this): {nxt['text'].strip()}")
     lines.append("")
-    lines.append("Write the scene description for the CURRENT SEGMENT only.")
+    lines.append("Write the scene description for the CURRENT SEGMENT only. Be literal. Be specific. End with a comma.")
 
     return "\n".join(lines)
 
-# ── Assemble the full prompt ──────────────────────────────────
+# ── Assemble full prompt ──────────────────────────────────────
 
 def assemble_prompt(scene_description: str) -> str:
-    """
-    Wrap the AI-generated scene description with the fixed style bookends.
-    """
-    # Clean up the scene description
-    desc = scene_description.strip()
-    # Ensure it ends with a comma before the footer
+    """Wrap the AI-generated scene description with the fixed style bookends."""
+    desc = scene_description.strip().rstrip(".")
     if not desc.endswith(","):
-        desc = desc.rstrip(".") + ","
-
+        desc += ","
     return f"{STYLE_HEADER}, {desc} {STYLE_FOOTER}."
 
-# ── Fallback: rule-based prompt when Gemini is unavailable ───
+# ── Fallback: rule-based when Gemini unavailable ─────────────
 
 def fallback_prompt(segments: list, index: int) -> str:
     """
-    Simple fallback used when no API key is set or Gemini fails.
-    Still produces the correct format, just with less scene intelligence.
+    Fallback used when no API key is set or Gemini fails.
+    Produces correct format with basic scene intelligence.
     """
     curr_text = segments[index]['text'].strip()
-
-    # Detect background
     lower = curr_text.lower()
-    if any(w in lower for w in ['fire', 'campfire', 'ancient', 'flame', 'torch']):
-        bg = "solid orange background suggesting firelight and ancient night"
-    elif any(w in lower for w in ['old', 'history', 'prehistoric', 'cave', 'past', 'early human']):
+
+    # Background detection
+    if any(w in lower for w in ['fire', 'campfire', 'flame', 'ancient', 'torch']):
+        bg = "solid orange background suggesting firelight"
+    elif any(w in lower for w in ['prehistoric', 'cave', 'wilderness', 'ancient', 'early human', 'years ago']):
         bg = "tan background suggesting ancient world"
-    elif any(w in lower for w in ['night', 'dark', 'sleep', 'bed', 'dream']):
+    elif any(w in lower for w in ['night', 'dark', 'sleep', 'midnight', 'dream']):
         bg = "dark navy background suggesting nighttime"
     else:
         bg = "white background"
 
-    # Detect label
+    # Label detection
     label = _detect_label(curr_text)
-    label_str = ""
-    if label:
-        label_str = f", bold ALL CAPS red text at top reads \"{label}\""
+    label_str = f", bold ALL CAPS red text at top reads \"{label}\"" if label else ""
 
-    # Detect primary object / action
+    # Object detection
     obj = _detect_object(curr_text)
 
     scene = f"{bg}, {obj}{label_str},"
     return assemble_prompt(scene)
 
 def _detect_label(text: str) -> str | None:
-    LABELS = [
+    checks = [
         (r'\bright now\b',           "RIGHT NOW"),
         (r'\bthe problem\b',         "THE PROBLEM"),
         (r'\bthe solution\b',        "THE SOLUTION"),
         (r'\bimportant\b',           "IMPORTANT"),
         (r'\bwarning\b',             "WARNING"),
-        (r'\bremember\b',            "REMEMBER"),
         (r'\bfor the first time\b',  "FOR THE FIRST TIME"),
         (r'\bhuman history\b',       "HUMAN HISTORY"),
-        (r'\bstep (\d+)\b',          None),   # dynamic
+        (r'\bno updates?\b',         "0 UPDATES"),
+        (r'\bsurvival\b',            "BUILT FOR SURVIVAL"),
+        (r'\bstep (\d+)\b',          None),
         (r'\bfact\b',                "FACT"),
-        (r'\bstop\b',                "STOP"),
     ]
-    for pattern, label in LABELS:
+    for pattern, label in checks:
         m = re.search(pattern, text, re.IGNORECASE)
         if m:
-            if label is None:
-                return m.group(0).upper()
-            return label
+            return m.group(0).upper() if label is None else label
     return None
 
 def _detect_object(text: str) -> str:
     lower = text.lower()
-    if re.search(r'\bsleep(ing)?\b|\bbed\b|\bnap\b', lower):
+    if re.search(r'\bsleep(ing)?\b|\bbed\b|\bnap\b|\bmattress\b', lower):
         return "stick figure lying flat on a simple sky-blue mattress with white pillow, three ZZZ letters above"
-    if re.search(r'\brun(ning)?\b', lower):
-        return "stick figure in full running stride, leaning forward, motion lines behind"
-    if re.search(r'\bsit(ting)?\b|\bchair\b', lower):
-        return "stick figure seated on a simple wooden chair with armrests, legs dangling"
-    if re.search(r'\bbrain\b', lower):
-        return "simple cartoon brain icon: two rounded lobes with squiggly dividing line, bold black outline"
-    if re.search(r'\bphone\b|\bscreen\b|\bdevice\b', lower):
-        return "simple flat rectangle smartphone with bright cobalt blue glowing screen"
-    if re.search(r'\beat(ing)?\b|\bfood\b|\bmeal\b', lower):
-        return "stick figure holding a fork, simple white plate with round food items"
+    if re.search(r'\brefrigerator\b|\bfridge\b', lower):
+        return "stick figure on left pointing at a chunky cartoon sky-blue fridge on the right, yellow diagonal arrow labeled 'FOOD' between them"
+    if re.search(r'\brun(ning)?\b|\btiger\b|\bpredator\b', lower):
+        return "stick figure in a chair looking calm, cartoon tiger silhouette with large red X over it in the corner, bold ALL CAPS black text reads 'NO RUNNING TODAY'"
+    if re.search(r'\bsoftware\b|\bupdate\b|\bprogram\b', lower):
+        return "large cartoon brain drawn as a chunky computer monitor, screen reads 'SOFTWARE: 50,000 BC' in bold black text, yellow diagonal arrow labeled 'STILL RUNNING'"
+    if re.search(r'\bcraving\b|\burge\b|\btwitch\b', lower):
+        return "stick figure with three small icons floating around it — lightning bolt, donut, spiral — each with black arrow pointing at the figure, brow lines furrowed"
+    if re.search(r'\bsurvival\b|\bwild\b|\bhunt\b', lower):
+        return "stick figure in running crouch pose with wide alert eyes, simple flat green ground strip below"
     if re.search(r'\bhappy|celebrat\b', lower):
         return "stick figure with both arms raised in V-shape, small star bursts around body"
     if re.search(r'\bsad|tired|exhaust\b', lower):
         return "stick figure with slumped posture, downturned mouth, small teardrop"
-    # Generic fallback
-    return "stick figure standing center frame with neutral expression, arms slightly out"
+    if re.search(r'\bthink|wonder|confused\b', lower):
+        return "stick figure with thought bubble containing three question marks, brow lines raised"
+    return "stick figure standing center frame, neutral expression, arms slightly out"
 
-# ── Derive topic from transcript ──────────────────────────────
+# ── Topic derivation ──────────────────────────────────────────
 
 def derive_topic(segments: list) -> str:
     all_text = ' '.join(s['text'] for s in segments).lower()
@@ -262,10 +300,9 @@ def derive_topic(segments: list) -> str:
             freq[w] = freq.get(w, 0) + 1
     top = sorted(freq, key=lambda w: freq[w], reverse=True)[:3]
     slug = '_'.join(top)[:40].strip('_') if top else 'transcript'
-    slug = re.sub(r'[^\w]', '_', slug)
-    return slug
+    return re.sub(r'[^\w]', '_', slug)
 
-# ── Emit helper ───────────────────────────────────────────────
+# ── Emit ──────────────────────────────────────────────────────
 
 def emit(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
@@ -281,12 +318,11 @@ def main():
     output_dir    = sys.argv[2]
     topic_arg     = sys.argv[3] if len(sys.argv) > 3 else None
 
-    # API key from env
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         emit({"type": "log", "message": "Gemini API key found — generating AI-powered scene descriptions."})
     else:
-        emit({"type": "log", "message": "No GEMINI_API_KEY set — using fallback rule-based prompts. Set the key for best results."})
+        emit({"type": "log", "message": "No GEMINI_API_KEY — using fallback rule-based prompts. Set the key for best results."})
 
     try:
         with open(segments_path, 'r', encoding='utf-8') as f:
@@ -317,14 +353,13 @@ def main():
             if scene_desc:
                 full_prompt = assemble_prompt(scene_desc)
             else:
-                # Gemini failed for this segment — fall back gracefully
                 emit({"type": "log", "message": f"Gemini failed for {timestamp}, using fallback."})
                 full_prompt = fallback_prompt(segments, i)
         else:
             full_prompt = fallback_prompt(segments, i)
 
         lines.append(f"{timestamp} {full_prompt}")
-        lines.append('')  # blank line between entries
+        lines.append('')
 
         emit({
             "type":      "progress",
@@ -333,7 +368,7 @@ def main():
             "timestamp": timestamp,
         })
 
-        # Rate limiting: Gemini free tier allows ~15 RPM
+        # Respect Gemini free tier rate limit (~15 RPM)
         if api_key and i < total - 1:
             time.sleep(4.5)
 
