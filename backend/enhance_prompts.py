@@ -2,15 +2,16 @@
 FroziScribe — AI Scene Prompt Generator (Phase 3)
 ==================================================
 Uses the Gemini API to generate rich, narrative-aware image prompts
-for each transcript segment, matching the reference whiteboard-doodle
-animation style exactly.
+for each transcript segment, matching the hand-drawn 2D doodle
+explainer animation style — generic across ANY topic (history,
+science, sports, finance, biology, etc).
 
 Each output prompt follows this exact format:
-  Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines,
-  slightly imperfect sketchy marker lines, [background], [scene description],
-  [optional bold ALL CAPS label], no gradients, no shadows, no textures,
-  no photorealism, no 3D, 16:9 aspect ratio, educational YouTube explainer
-  doodle style.
+  [timestamp] Hand-drawn 2D doodle cartoon animation, flat colors, bold
+  black outlines, slightly imperfect sketchy marker lines, [SCENE
+  DESCRIPTION — characters, objects, background color, on-screen labels],
+  no gradients, no shadows, no textures, no photorealism, no 3D, 16:9
+  aspect ratio, educational YouTube explainer doodle style.
 
 Usage (called by Node.js):
   python enhance_prompts.py <segments_json_path> <output_dir> [topic]
@@ -30,7 +31,7 @@ import re
 import time
 import urllib.request
 
-# ── Fixed style bookends ──────────────────────────────────────
+# ── Fixed style bookends (NEVER change per the image prompt rules) ───
 STYLE_HEADER = (
     "Hand-drawn 2D doodle cartoon animation, flat colors, bold black outlines, "
     "slightly imperfect sketchy marker lines"
@@ -41,9 +42,11 @@ STYLE_FOOTER = (
 )
 
 # ── System prompt ─────────────────────────────────────────────
+# Generalized across any topic. Generic tone->background mapping,
+# generic frame types, real scene continuity via previous prompt.
 SYSTEM_INSTRUCTION = """You are a visual scene director for an educational whiteboard-doodle animation series in the style of "What I've Learned", Kurzgesagt, or TED-Ed.
 
-Your ONLY job: read a short transcript segment and write the MIDDLE part of an image-generation prompt that describes exactly what to draw for that moment.
+Your ONLY job: read a short transcript segment and write the MIDDLE part of an image-generation prompt that describes exactly what to draw for that moment. This works for ANY topic — history, science, sports, finance, biology, true crime, geopolitics, anything. Do not assume a specific subject domain.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 THE FIXED WRAPPER (DO NOT include this — added automatically):
@@ -52,17 +55,17 @@ THE FIXED WRAPPER (DO NOT include this — added automatically):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 CORE RULE — BE LITERAL:
-Take the exact words of the transcript and draw them. Do not be abstract. Do not say "representing" or "symbolizing". Describe the actual objects that appear on screen.
-
-Examples of LITERAL translation:
-  "temperature controlled room" → draw a thermostat on the wall with a dial
-  "refrigerator 12 feet away"  → draw a chunky cartoon fridge, yellow arrow labeled "12 FEET"
-  "run from anything today"    → draw a tiger silhouette with a large red X over it
-  "gone hungry"                → draw an empty plate or a green checkmark over a food bowl
-  "slept on the ground"        → draw a stick figure lying on a flat mattress with green checkmark above
-  "software written thousands of years ago" → draw a cartoon brain/computer with "SOFTWARE: 50,000 BC" on it
-  "not received a single update" → draw an update notification box with red X through it, "0 UPDATES" label
-  "every craving"              → draw a stick figure with a donut icon and lightning bolt floating around head
+Take the exact words of the transcript and draw them. Do not be abstract. Do not say "representing" or "symbolizing". Describe the actual objects that appear on screen. Translate abstract language into a concrete object or icon:
+  "tactical supremacy" / "mastermind plan"   → a stick figure with a giant glowing lightbulb over their head, pointing at a blue chalkboard with white diagram lines
+  "the weight of a nation" / "immense pressure" → one stick figure straining to balance a giant globe on their shoulders, bold red ALL CAPS text "PRESSURE"
+  "temperature controlled room"               → draw a thermostat on the wall with a dial
+  "12 feet away" / any stated distance         → yellow diagonal arrow labeled with that exact distance, pointing at the object
+  "run from anything today" / safety from threat → a danger silhouette (animal, fire, etc.) with a large red X over it
+  "gone hungry" / "lacked X"                   → an empty version of that object, or a green checkmark over a full one
+  "written thousands of years ago" / "ancient origin" → a brain or object labeled with an old date stamp, e.g. "50,000 BC"
+  "not received a single update"               → an update/notification icon with a red X through it, "0 UPDATES" label
+  "a craving" / "an urge"                      → a small icon (donut, lightning bolt, spiral) floating near the figure with a connecting arrow
+Always pick the single most concrete, drawable noun the transcript implies and put it on screen — never leave a concept undrawn.
 
 STICK FIGURE RULES:
   - Large perfectly round circle head
@@ -70,65 +73,80 @@ STICK FIGURE RULES:
   - Tiny curved mouth (smile, neutral, or frown based on emotion)
   - Stick body, line arms, line legs
   - White fill, bold black outline, no shading
-  - Use thick brow lines (V-shape for worry/anger, raised arches for surprise/confusion)
+  - Thick brow lines (V-shape for worry/anger, raised arches for surprise/confusion)
+  - If the segment names a role (coach, scientist, referee, CEO, soldier, doctor, etc.) or a team/affiliation, show it with ONE clear prop or color cue (e.g. a clipboard, a lab coat outline, a striped shirt, a stethoscope) rather than realistic detail.
 
-BACKGROUND RULES:
-  - Default: "white background"
-  - Ancient / prehistoric scenes: "tan background suggesting ancient world"
-  - Firelight / primitive night scenes: "solid orange background"
-  - Night / sleep scenes: "dark navy background"
-  - Only add a wall line or floor line if it's clearly an indoor scene
+BACKGROUND / TONE RULES — pick by the emotional register of the moment, not the subject matter:
+  - Tension, conflict, high stakes, a decisive moment → solid white background, bold red ALL CAPS text
+  - History, origins, "long ago," vintage or old-world scenes → solid tan or faded yellow background
+  - Celebration, triumph, success, achievement → brilliant flat gold background
+  - Analysis, explanation, breakdown of a system or strategy → solid blue background with white diagram/chalk lines
+  - Ordinary action, physical activity, everyday scene → flat green ground + blue sky, or a plain neutral color block
+  - Anger, controversy, failure, danger, warning → solid red background with a charged, intense expression on the figure
+  - Confusion, mystery, the unknown → white background with question marks
+  - Default / no strong tone detected → plain white background
+  Only add a wall line or floor line if it's clearly an indoor scene.
 
 LABEL RULES — use bold ALL CAPS text labels when:
-  - The transcript says "right now", "today", "this is", "the problem", "the answer", "never", "always" — emphasize it
-  - The scene has a key concept that names what's happening (e.g., "NO RUNNING TODAY", "BUILT FOR SURVIVAL", "0 UPDATES")
+  - The transcript says "right now", "today", "this is", "the problem", "the answer", "never", "always", or names a key concept/result — emphasize it
   - Format: bold ALL CAPS [color] text at top of frame reads "[LABEL]"
-  - Color: red for warnings/negatives, black for neutral facts, yellow for ancient/warm scenes
+  - Color: red for warnings/negatives/conflict, black for neutral facts, gold/yellow for triumph or ancient/warm scenes
 
 YELLOW ARROW LABELS:
-  - When pointing at a specific object, use: "yellow diagonal arrow labeled '[LABEL]' pointing at the [object]"
-  - Use for distances, names, quantities (e.g., "12 FEET", "DR. CZEISLER", "ADENOSINE")
+  - When pointing at a specific object, name, distance, or quantity, use: "yellow diagonal arrow labeled '[LABEL]' pointing at the [object]"
+  - Use for distances, proper names, quantities, dates (e.g., "12 FEET", "DR. CZEISLER", "1969", "3 GOALS")
+
+REUSABLE FRAME TYPES (use whichever fits the CURRENT segment's content — these are topic-agnostic, swap in whatever subject the transcript names):
+  - **Diagram/analysis frame:** flat blue background, white arrows or lines showing relationships or movement, simple labeled circles/boxes standing in for the relevant people or parts
+  - **Historical progression frame:** left-to-right evolution of an object/idea across time, connected by a right-pointing arrow, each stage briefly labeled
+  - **Reaction frame:** a small group of onlooker stick figures with thought or speech bubbles above their heads ("?", "WOW", or a short reaction word relevant to the moment)
+  - **Labeled rule/process diagram:** one figure or object with a yellow diagonal arrow and an ALL CAPS label naming exactly what's happening
+  - **Big-picture / scale frame:** a globe, map, or large central object with smaller figures or icons around it to show scale or stakes
+  - **The giant icon frame:** whatever the segment's central symbolic object is (a trophy, a medal, a diploma, a stack of money, a mountain — pick from the transcript), drawn oversized and centered, with tiny stick figures looking up at it in awe or dread
+
+SCENE CONTINUITY — HOLD THE FRAME:
+  You may be given the PREVIOUS GENERATED PROMPT. If the current segment is clearly still describing the same moment, location, or beat as the previous one (a continuing action, the same conversation, the same event), reuse that previous scene's background and core composition. Only change what actually changed: the figure's pose, a new expression, an added/removed object, a new label, or a small added detail (e.g. a card shown, a checkmark appearing, an arrow moving). Do NOT invent a brand new background or new objects if the moment hasn't actually moved on. Only break to a new scene when the transcript clearly shifts to a new moment, location, or idea.
 
 COLOR PALETTE:
-  - Sky blue: calm objects (mattress, fridge, water, chair seat)
-  - Lime green / bold green: checkmarks, positive outcomes
-  - Red: X marks, warnings, negative labels, danger
-  - Yellow/golden: arrows, labels, ancient/warmth scenes
+  - Sky blue: calm, neutral, informational objects
+  - Lime green / bold green: checkmarks, positive outcomes, success
+  - Red: X marks, warnings, negative labels, danger, conflict
+  - Gold/yellow: arrows, labels, triumph, ancient/warmth scenes
   - Keep everything else black outline on white fill
 
 OUTPUT FORMAT RULES:
-  1. Start with background: "white background," or "tan background suggesting ancient world," etc.
-  2. Describe the main visual element(s): what specific objects or characters appear
-  3. Describe the stick figure pose and expression if a person is present
-  4. Add a bold ALL CAPS label if the moment calls for it
+  1. Start with the background: "white background," or "solid gold background," etc.
+  2. Describe the main visual element(s): the specific objects, icons, or characters that appear, drawn from the literal content of the transcript segment
+  3. Describe the stick figure's pose and expression if a person is present
+  4. Add a bold ALL CAPS label if the moment calls for one
   5. End your output with a comma
   6. Max 70 words — tight, specific, drawable
   7. NO explanation, NO preamble, NO quotes around the whole output
-  8. Do NOT include the style header or footer
+  8. Do NOT include the style header or footer — those are added automatically
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PERFECT EXAMPLES (these are the exact quality level required):
+EXAMPLES ACROSS DIFFERENT TOPICS (showing the pattern, not a fixed subject):
 
 Transcript: "Right now, you are sitting in a temperature controlled room, the lights are on"
 Output: white background, a simple stick figure with a large circular head sitting in a chair inside a room, a small rectangle thermostat on the wall with a dial, bold ALL CAPS red text at top of frame reads "RIGHT NOW", neutral dot eyes on the figure, calm relaxed posture,
 
-Transcript: "your food is in a refrigerator 12 feet away, you have not had to run from anything today"
-Output: white background, a chunky cartoon fridge on the right with bold black outline, stick figure on the left pointing at it with a relaxed arm, a yellow diagonal arrow labeled "12 FEET" between them, a small tiger silhouette in the corner with a large red X over it, bold ALL CAPS black text at top reads "NO RUNNING TODAY",
+Transcript: "the coach drew up a plan that nobody saw coming"
+Output: solid blue background with white chalk diagram lines, a stick figure coach holding a clipboard standing beside a large chalkboard covered in simple white arrows and circles, a glowing yellow lightbulb above the coach's head, focused raised-brow expression, bold ALL CAPS black text at top reads "THE PLAN",
 
-Transcript: "you have not gone hungry, you have not slept on the ground"
-Output: white background, stick figure seated beside a full round cartoon bowl of food, a large green checkmark above the bowl, figure has a neutral relaxed expression, a simple flat mattress beside the figure with another green checkmark above it, bold ALL CAPS black text at top reads "ALL GOOD",
+Transcript: "in 1969, humanity finally reached the moon"
+Output: tan background suggesting historical scene, a simple flat moon shape on the right with a small stick figure in a bulky round-helmet suit planting a flag on it, a yellow diagonal arrow labeled "1969" pointing at the moon, bold ALL CAPS gold text at top reads "THE MOON",
 
-Transcript: "it is running software that was written tens of thousands of years ago"
-Output: white background, a large cartoon brain drawn as a chunky computer monitor with a screen reading "SOFTWARE: 50,000 BC" in bold ALL CAPS black text, a yellow diagonal arrow pointing at it labeled "STILL RUNNING", bold ALL CAPS red text at top reads "OLD SOFTWARE",
+Transcript: "the crowd erupted, it was pure chaos"
+Output: solid red background, a small cluster of stick figures in the stands with arms thrown up, two speech bubbles above them reading "WOW" and "?!", wide open mouths and raised eyebrows, bold ALL CAPS red text at top reads "CHAOS",
 
-Transcript: "your body does not know what year it is, it has no idea you live in a city"
-Output: white background, a cartoon human body outline with a large question mark where the brain would be, a simple flat city skyline on the right side of frame, bold ALL CAPS red text at top reads "NO IDEA WHAT YEAR IT IS",
+Transcript: "she finally held the trophy above her head"
+Output: brilliant flat gold background, a single stick figure with both arms raised overhead holding a massive oversized gold trophy, small star bursts around the figure, wide joyful smile, bold ALL CAPS gold text at top reads "CHAMPION",
 
-Transcript: "every twitch, every craving, every inexplicable urge, they all have a reason"
-Output: white background, stick figure with three small cartoon icons floating around it — a lightning bolt for twitch, a donut for craving, and a spiral for urge — each with a black arrow pointing at the figure, figure looks overwhelmed with furrowed brow lines, bold ALL CAPS black text at top reads "ALL HAVE A REASON",
+Transcript: "nobody understood why the market had crashed overnight"
+Output: white background, a stick figure standing in front of a simple downward red arrow line chart on a wall, large question marks floating above the figure's head, furrowed brow lines, bold ALL CAPS red text at top reads "WHY?",
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Now write the scene description for the CURRENT SEGMENT only. Output ONLY the scene description ending with a comma."""
+Now write the scene description for the CURRENT SEGMENT only. Be literal. Be specific. Respect scene continuity if a previous prompt is provided and the moment hasn't changed. Output ONLY the scene description ending with a comma."""
 
 # ── Gemini API call ───────────────────────────────────────────
 
@@ -176,22 +194,30 @@ def call_gemini(user_message: str, api_key: str, retries: int = 3) -> str | None
 
 # ── Build user message ────────────────────────────────────────
 
-def build_user_message(segments: list, index: int) -> str:
-    """Build context-rich message: prev + current + next for narrative continuity."""
+def build_user_message(segments: list, index: int, prev_generated_prompt: str | None) -> str:
+    """
+    Build context-rich message: prev text + current + next for narrative
+    continuity, PLUS the actual previous generated prompt (if any) so the
+    model can hold/extend the same scene instead of inventing a new one.
+    """
     curr = segments[index]
     prev = segments[index - 1] if index > 0 else None
     nxt  = segments[index + 1] if index < len(segments) - 1 else None
 
     lines = []
     if prev:
-        lines.append(f"PREVIOUS SEGMENT (context only, do NOT draw this): {prev['text'].strip()}")
+        lines.append(f"PREVIOUS SEGMENT TEXT (context only, do NOT draw this on its own): {prev['text'].strip()}")
+        lines.append("")
+    if prev_generated_prompt:
+        lines.append(f"PREVIOUS GENERATED SCENE (for continuity — reuse this background/composition unless the moment has clearly changed): {prev_generated_prompt}")
         lines.append("")
     lines.append(f"CURRENT SEGMENT (write the scene for THIS ONE): {curr['text'].strip()}")
     if nxt:
         lines.append("")
         lines.append(f"NEXT SEGMENT (context only, do NOT draw this): {nxt['text'].strip()}")
     lines.append("")
-    lines.append("Write the scene description for the CURRENT SEGMENT only. Be literal. Be specific. End with a comma.")
+    lines.append("Write the scene description for the CURRENT SEGMENT only. Be literal. Be specific. "
+                  "If the previous generated scene is still the same moment, hold it and only change what changed. End with a comma.")
 
     return "\n".join(lines)
 
@@ -205,34 +231,81 @@ def assemble_prompt(scene_description: str) -> str:
     return f"{STYLE_HEADER}, {desc} {STYLE_FOOTER}."
 
 # ── Fallback: rule-based when Gemini unavailable ─────────────
+# Generic across topics — tone/background detection + a generic object
+# detector with broadly reusable patterns, plus real scene-holding.
 
-def fallback_prompt(segments: list, index: int) -> str:
+def fallback_prompt(segments: list, index: int, prev_scene_desc: str | None) -> tuple[str, str]:
     """
     Fallback used when no API key is set or Gemini fails.
-    Produces correct format with basic scene intelligence.
+    Produces correct format with generic, topic-agnostic scene logic.
+    Returns (full_prompt, raw_scene_description) so the raw description
+    can be carried forward for continuity on the next call.
     """
     curr_text = segments[index]['text'].strip()
     lower = curr_text.lower()
 
-    # Background detection
-    if any(w in lower for w in ['fire', 'campfire', 'flame', 'ancient', 'torch']):
-        bg = "solid orange background suggesting firelight"
-    elif any(w in lower for w in ['prehistoric', 'cave', 'wilderness', 'ancient', 'early human', 'years ago']):
-        bg = "tan background suggesting ancient world"
-    elif any(w in lower for w in ['night', 'dark', 'sleep', 'midnight', 'dream']):
-        bg = "dark navy background suggesting nighttime"
-    else:
-        bg = "white background"
-
-    # Label detection
+    bg = _detect_background(lower)
     label = _detect_label(curr_text)
+    obj = _detect_object(lower)
+
+    # Scene continuity: if nothing in this segment signals a clear topic/
+    # tone shift, and a previous scene exists, keep its background.
+    if prev_scene_desc and not _is_new_beat(lower):
+        # Reuse previous background, but still reflect new object/label found.
+        prev_bg = _extract_prev_background(prev_scene_desc)
+        if prev_bg:
+            bg = prev_bg
+
     label_str = f", bold ALL CAPS red text at top reads \"{label}\"" if label else ""
-
-    # Object detection
-    obj = _detect_object(curr_text)
-
     scene = f"{bg}, {obj}{label_str},"
-    return assemble_prompt(scene)
+    return assemble_prompt(scene), scene
+
+def _tokenize(lower: str) -> set:
+    return set(re.findall(r"[a-z']+", lower))
+
+def _is_new_beat(lower: str) -> bool:
+    """Heuristic: strong topic-shift words/phrases mean don't hold the previous scene."""
+    shift_phrases = [
+        'meanwhile', 'years later', 'months later', 'after that',
+        'suddenly', 'but then', 'elsewhere', 'in contrast',
+    ]
+    # 'later', 'then', 'next' alone are too common as standalone words to be
+    # reliable signals, so they're only matched as part of a longer phrase
+    # above, or as sentence-leading words followed by a comma.
+    if re.search(r'\b(later|then|next)\s*,', lower):
+        return True
+    return any(re.search(r'\b' + re.escape(p) + r'\b', lower) for p in shift_phrases)
+
+def _extract_prev_background(prev_scene_desc: str) -> str | None:
+    """Pull the leading 'X background...' clause from a previously generated scene string."""
+    m = re.match(r'^([a-z0-9 ,\'"-]*\bbackground[a-z ]*)', prev_scene_desc.strip(), re.IGNORECASE)
+    return m.group(1).strip().rstrip(',') if m else None
+
+def _detect_background(lower: str) -> str:
+    words = _tokenize(lower)
+
+    def has(*terms):
+        for t in terms:
+            if ' ' in t:
+                if re.search(r'\b' + re.escape(t) + r'\b', lower):
+                    return True
+            elif t in words:
+                return True
+        return False
+
+    if has('trophy', 'champion', 'victory', 'celebration', 'celebrate', 'celebrating', 'triumph'):
+        return "brilliant flat gold background"
+    if has('ancient', 'years ago', 'centuries ago', 'historic', 'historical', 'origin', 'vintage', 'long ago'):
+        return "solid tan background suggesting a historical scene"
+    if has('angry', 'furious', 'controversy', 'scandal', 'failure', 'crash', 'danger', 'warning'):
+        return "solid red background"
+    if has('plan', 'strategy', 'analysis', 'breakdown', 'system', 'tactic', 'tactics'):
+        return "solid blue background with white diagram lines"
+    if has('night', 'dark', 'sleep', 'sleeping', 'midnight', 'dream'):
+        return "dark navy background suggesting nighttime"
+    if has('fire', 'campfire', 'flame', 'torch'):
+        return "solid orange background suggesting firelight"
+    return "white background"
 
 def _detect_label(text: str) -> str | None:
     checks = [
@@ -242,10 +315,10 @@ def _detect_label(text: str) -> str | None:
         (r'\bimportant\b',           "IMPORTANT"),
         (r'\bwarning\b',             "WARNING"),
         (r'\bfor the first time\b',  "FOR THE FIRST TIME"),
-        (r'\bhuman history\b',       "HUMAN HISTORY"),
+        (r'\bnever\b',               "NEVER"),
+        (r'\balways\b',              "ALWAYS"),
         (r'\bno updates?\b',         "0 UPDATES"),
-        (r'\bsurvival\b',            "BUILT FOR SURVIVAL"),
-        (r'\bstep (\d+)\b',          None),
+        (r'\bchampion\b',            "CHAMPION"),
         (r'\bfact\b',                "FACT"),
     ]
     for pattern, label in checks:
@@ -254,26 +327,21 @@ def _detect_label(text: str) -> str | None:
             return m.group(0).upper() if label is None else label
     return None
 
-def _detect_object(text: str) -> str:
-    lower = text.lower()
+def _detect_object(lower: str) -> str:
     if re.search(r'\bsleep(ing)?\b|\bbed\b|\bnap\b|\bmattress\b', lower):
         return "stick figure lying flat on a simple sky-blue mattress with white pillow, three ZZZ letters above"
-    if re.search(r'\brefrigerator\b|\bfridge\b', lower):
-        return "stick figure on left pointing at a chunky cartoon sky-blue fridge on the right, yellow diagonal arrow labeled 'FOOD' between them"
-    if re.search(r'\brun(ning)?\b|\btiger\b|\bpredator\b', lower):
-        return "stick figure in a chair looking calm, cartoon tiger silhouette with large red X over it in the corner, bold ALL CAPS black text reads 'NO RUNNING TODAY'"
-    if re.search(r'\bsoftware\b|\bupdate\b|\bprogram\b', lower):
-        return "large cartoon brain drawn as a chunky computer monitor, screen reads 'SOFTWARE: 50,000 BC' in bold black text, yellow diagonal arrow labeled 'STILL RUNNING'"
-    if re.search(r'\bcraving\b|\burge\b|\btwitch\b', lower):
-        return "stick figure with three small icons floating around it — lightning bolt, donut, spiral — each with black arrow pointing at the figure, brow lines furrowed"
-    if re.search(r'\bsurvival\b|\bwild\b|\bhunt\b', lower):
-        return "stick figure in running crouch pose with wide alert eyes, simple flat green ground strip below"
-    if re.search(r'\bhappy|celebrat\b', lower):
-        return "stick figure with both arms raised in V-shape, small star bursts around body"
-    if re.search(r'\bsad|tired|exhaust\b', lower):
-        return "stick figure with slumped posture, downturned mouth, small teardrop"
-    if re.search(r'\bthink|wonder|confused\b', lower):
-        return "stick figure with thought bubble containing three question marks, brow lines raised"
+    if re.search(r'\btrophy\b|\bchampion\b|\bvictory\b|\bwon\b', lower):
+        return "single stick figure with both arms raised overhead holding a massive oversized gold trophy, small star bursts around the figure, wide joyful smile"
+    if re.search(r'\bplan\b|\bstrategy\b|\btactic\b|\banalysis\b', lower):
+        return "stick figure holding a clipboard standing beside a large chalkboard covered in simple white arrows and circles, a glowing yellow lightbulb above the figure's head"
+    if re.search(r'\bcrowd\b|\bfans?\b|\baudience\b|\bspectators?\b', lower):
+        return "small cluster of stick figures with arms thrown up, two speech bubbles above them reading reactions, wide open mouths"
+    if re.search(r'\bangry\b|\bfurious\b|\bcontrovers', lower):
+        return "single stick figure with a furious expression, thick V-shaped brow lines, clenched fists"
+    if re.search(r'\bquestion\b|\bwonder\b|\bconfus|\bmyster', lower):
+        return "stick figure with a thought bubble containing three large question marks, brow lines raised"
+    if re.search(r'\brun(ning)?\b|\bchase\b|\bdanger\b', lower):
+        return "stick figure in running crouch pose with wide alert eyes, simple flat ground strip below"
     return "stick figure standing center frame, neutral expression, arms slightly out"
 
 # ── Topic derivation ──────────────────────────────────────────
@@ -343,20 +411,28 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
 
     lines = []
+    prev_generated_prompt: str | None = None  # full assembled prompt, for Gemini continuity
+    prev_scene_desc: str | None = None         # raw scene desc (no wrapper), for fallback continuity
 
     for i, seg in enumerate(segments):
         timestamp = seg.get('timestamp', f"[{seg.get('start', i)}:00]")
 
         if api_key:
-            user_msg = build_user_message(segments, i)
+            user_msg = build_user_message(segments, i, prev_generated_prompt)
             scene_desc = call_gemini(user_msg, api_key)
             if scene_desc:
                 full_prompt = assemble_prompt(scene_desc)
+                prev_generated_prompt = full_prompt
+                prev_scene_desc = scene_desc
             else:
                 emit({"type": "log", "message": f"Gemini failed for {timestamp}, using fallback."})
-                full_prompt = fallback_prompt(segments, i)
+                full_prompt, scene_desc = fallback_prompt(segments, i, prev_scene_desc)
+                prev_generated_prompt = full_prompt
+                prev_scene_desc = scene_desc
         else:
-            full_prompt = fallback_prompt(segments, i)
+            full_prompt, scene_desc = fallback_prompt(segments, i, prev_scene_desc)
+            prev_generated_prompt = full_prompt
+            prev_scene_desc = scene_desc
 
         lines.append(f"{timestamp} {full_prompt}")
         lines.append('')
